@@ -1,0 +1,17 @@
+/build/
+/.config
+/.config.old
+/include/generated/
+/defconfig
+/nex-disk.img
+*.o
+*.pyc
+__pycache__/
+*.swp
+
+# precompiled Python stdlib shipped in third_party (sourceless .pyc)
+!/third_party/python/usr/lib/python3.12/**/*.pyc
+!/third_party/python/usr/lib/python3.12/*.pyc
+
+# private working notes, not for publication
+/AIHANDOFF.md

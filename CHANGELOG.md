@@ -1,0 +1,47 @@
+# Changelog
+
+## Unreleased
+
+### Added
+- **tcc** C compiler in the image (`cc`/`tcc`/`gcc` wrapper, musl headers and libs); the ELF loader now supplies `AT_PHDR` when a linker does not map the program headers
+- **Python 3.12** (static musl, precompiled stdlib, no ssl/sqlite/ctypes) and 16 more **x11-apps** (xcalc, xlogo, oclock, ico, xgc, xmag, bitmap, xman, ...) plus the real **xclock**; build scripts in `tools/xorg/`
+- RAM above 1 GB is now usable for user pages (up to what the loader reports, ~3 GB without PAE) through a `kmap` window
+
+### Fixed
+- USB/EHCI: the qTD `token` was not `volatile`, so on real controllers the completion wait loop never saw the finished transfer (timeout in `GET_DESCRIPTOR`); data toggle is kept on HID poll errors
+- xterm: shell had no `DISPLAY`; text was drawn with a 6 px font in 8 px cells (ghost cursors); answers `-version` so fastfetch no longer opens a second window
+- `xfill_rect` in `xlib.h` used the `FillPoly` opcode instead of `PolyFillRectangle`
+
+## 0.01 (first public release)
+
+### Added
+- Complete **x86_32** kernel: Linux i386 syscall subset, ELF loader, processes, VFS, pipes, signals, UNIX/TCP/UDP/ICMP
+  sockets, IDE disk snapshot, framebuffer/VGA console with full ANSI/CSI support
+- **x86_64** and **ARM (ARMv7-A, QEMU virt)** bring-up kernels (console, memory map/device tree, interrupts, timer)
+- **Kconfig** configuration system (`make menuconfig`, `*_defconfig`, `autoconf.h`) with per-architecture build rules in `mk/`
+- Network drivers: RTL8139, Intel e1000/e1000e, Realtek RTL8168/8169, AMD PCnet32, virtio-net; kernel DHCP client
+- **USB**: EHCI host controller, hubs (with transaction-translator data), HID boot keyboard and mouse
+- Userland from prebuilt static musl binaries: BusyBox, mksh, OpenRC, curl + mbedTLS, nano, fastfetch, `npk`
+- Graphics: fbdev interface, the real **X.Org server 1.19.6 (`Xfbdev`)**, real **xeyes**, a small own X server and clients
+- Verbose, time-stamped kernel log with `dmesg`; GRUB menu with USB, VGA-text and debug entries
+- GRUB/VESA framebuffer with write-combining and a RAM shadow buffer (fast scrolling), VGA text fallback
+
+### Added (desktop and terminals)
+- Pseudo-terminals (`/dev/ptmx`, `/dev/pts/N`), controlling terminals, `TIOCSWINSZ`; the X terminal now runs an interactive shell on a pty
+- JWM window manager, X bitmap fonts (Cyrillic included), `startx` starts server + WM + terminal
+- Real-hardware diagnostics (`[sc]`, `[exec]`, `[wd]` lines, Kconfig `BOOT_TRACE`), `fbmove`/`irq0off` debug boot options
+
+### Fixed during pre-release testing on real hardware
+- **Hang after "executing /sbin/init"** on machines whose framebuffer/MMIO lies in 0x40000000-0xC0000000 (typical for Intel integrated graphics):
+  device mappings are now made in a kernel-only window above 0xC0000000 (`ioremap`), because user page directories do not inherit kernel
+  entries in the user range; firmware-set CR0/CR4 bits (SMEP/SMAP/UMIP/...) are cleared
+- Kernel stack overflow (8 KB) in the TCP send path corrupted the kernel heap after the first connection
+- Musl resolver replies were dropped because `recvmsg` did not return the sender address (no DNS)
+- Conflicting write-back/write-combining mappings of video memory
+- EHCI structures lacked the extended buffer pointers read by 64-bit-capable controllers
+- Boot hang on machines where the 8259/PIT timer interrupt never arrives: Local APIC timer fallback, masked unused
+  PIC lines, spurious-IRQ handling
+- Dead X server left the console frozen: the text console is restored when the graphics owner exits
+
+### Known limitations
+See the README ("Status and limitations") and `docs/HARDWARE.md`.

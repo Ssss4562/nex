@@ -1,0 +1,11 @@
+# Nex mksh configuration
+case "$KSH_VERSION" in
+*MIRBSD*|*mksh*) set -o emacs; bind '^[[A'=up-history; bind '^[[B'=down-history; bind '^[[C'=forward-char; bind '^[[D'=backward-char; bind '^[[H'=beginning-of-line; bind '^[[F'=end-of-line; bind '^[[3~'=delete-char-forward 2>/dev/null;;
+esac
+PS1='\033[1;32mroot@nex\033[0m:\033[1;34m$PWD\033[0m# '
+case "$PS1" in *'\033'*) PS1=$(printf '\033[1;32mroot@nex\033[0m:\033[1;34m$PWD\033[0m# ');; esac
+alias ll='ls -l'
+alias la='ls -la'
+alias l='ls -CF'
+HISTFILE=/root/.mksh_history
+HISTSIZE=500

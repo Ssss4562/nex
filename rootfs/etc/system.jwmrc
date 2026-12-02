@@ -1,0 +1,61 @@
+<?xml version="1.0"?>
+<!-- JWM configuration for Nex: panel with task list and clock, right-click (or panel "Nex" button) menu -->
+<JWM>
+  <RootMenu onroot="13">
+    <Program label="Terminal">/bin/xterm</Program>
+    <Program label="Clock">xclock -update 1</Program>
+    <Program label="Eyes">/usr/bin/xeyes</Program>
+    <Program label="Text editor (xedit)">/bin/xedit</Program>
+    <Menu label="X11 apps" height="0">
+      <Program label="Calculator (xcalc)">xcalc</Program>
+      <Program label="Bitmap editor">bitmap</Program>
+      <Program label="Magnifier (xmag)">xmag</Program>
+      <Program label="Manual browser (xman)">xman</Program>
+      <Program label="Clipboard">xclipboard</Program>
+      <Program label="Pager (xmore)">xmore</Program>
+      <Program label="Round clock (oclock)">oclock</Program>
+      <Program label="Mail notifier (xbiff)">xbiff</Program>
+      <Program label="X logo">xlogo</Program>
+      <Program label="Graphics demo (ico)">ico</Program>
+      <Program label="Graphics contexts (xgc)">xgc</Program>
+      <Program label="Troff viewer (xditview)">xditview</Program>
+      <Program label="Console (xconsole)">xconsole</Program>
+    </Menu>
+    <Separator/>
+    <Restart label="Restart window manager"/>
+    <Exit label="Exit X"/>
+  </RootMenu>
+
+  <Tray x="0" y="-1" height="24" autohide="off" layout="horizontal">
+    <TrayButton label="Nex">root:1</TrayButton>
+    <TaskList maxwidth="200"/>
+    <Clock format="%H:%M"><Button mask="123">exec:xclock -update 1</Button></Clock>
+  </Tray>
+
+  <TrayStyle><Font>fixed</Font><Background>#303b4a</Background><Foreground>#e8eef5</Foreground></TrayStyle>
+  <TaskListStyle list="all" group="false">
+    <Font>fixed</Font><Foreground>#e8eef5</Foreground><Background>#3b4a5c</Background>
+    <Active><Foreground>#ffffff</Foreground><Background>#4f6b8c</Background></Active>
+  </TaskListStyle>
+  <MenuStyle>
+    <Font>fixed</Font><Foreground>#e8eef5</Foreground><Background>#303b4a</Background>
+    <Active><Foreground>#ffffff</Foreground><Background>#4f6b8c</Background></Active>
+  </MenuStyle>
+  <PopupStyle><Font>fixed</Font><Background>#fff6c8</Background><Foreground>#000000</Foreground></PopupStyle>
+  <WindowStyle>
+    <Font>fixed</Font><Width>3</Width><Corner>0</Corner>
+    <Foreground>#c8d0d8</Foreground><Background>#58636f</Background>
+    <Active><Foreground>#ffffff</Foreground><Background>#4f6b8c</Background></Active>
+  </WindowStyle>
+
+  <Desktops width="1" height="1"><Background type="solid">#26323f</Background></Desktops>
+  <FocusModel>click</FocusModel>
+  <DoubleClickSpeed>400</DoubleClickSpeed>
+  <SnapMode distance="8">border</SnapMode>
+  <MoveMode>opaque</MoveMode>
+  <ResizeMode>opaque</ResizeMode>
+  <Key key="F4" mask="A">close</Key>
+  <Key key="Tab" mask="A">next</Key>
+  <Key key="F1" mask="A">root:1</Key>
+  <Key key="Return" mask="A">exec:/bin/xterm</Key>
+</JWM>

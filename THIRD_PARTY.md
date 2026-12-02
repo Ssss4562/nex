@@ -1,0 +1,30 @@
+# Third-party software
+
+Prebuilt static i386/musl programs live in `third_party/` and are copied into the initrd. They are separate works with
+their own licenses. Some are GPL (BusyBox GPL-2.0, nano GPL-3.0): the **corresponding source** is the upstream release
+named below (exact versions); `scripts/fetch-sources.sh` downloads them and the build recipes are in `tools/`.
+If you redistribute a Nex ISO, offer that source too. The ISO also contains GRUB (GPL-3.0, from `grub-mkrescue`).
+
+| component | version | license | role |
+|-----------|---------|---------|------|
+| musl libc | 1.2.5 | MIT | C library for all userland |
+| BusyBox | 1.36.1 | GPL-2.0 | coreutils, ping, wget, tar, vi, ... (360 applets) |
+| mksh | R59c | MirOS (BSD-style) | default shell (`/bin/sh`) |
+| OpenRC | 0.62.6 | BSD-2-Clause | service manager / runlevels |
+| curl | 8.18.0 | curl (MIT-style) | HTTP/HTTPS/FTP client |
+| Mbed TLS | 3.6.5 | Apache-2.0 | TLS for curl |
+| libcap | 2.78 | BSD-3 / GPL-2 | OpenRC dependency |
+| X.Org server (Xfbdev/kdrive) | 1.19.6 | MIT/X11 | real X server on /dev/fb0, tools/xorg/ (+ libXfont2 2.0.6, pixman 0.42.2, libfontenc, libxkbfile, zlib) |
+| JWM | 2.4.3 | MIT | window manager (`/usr/bin/jwm`, config `/etc/system.jwmrc`), static build, optional features off |
+| X bitmap fonts (misc-fixed subset from xfonts-base) | 1.0.5 | public domain | `/usr/share/fonts/X11/misc` (incl. KOI8-R / ISO8859-5 Cyrillic) |
+| fastfetch | 2.48.0 | MIT | system info (`fastfetch`), real C build, tools/build_fastfetch.sh |
+| GNU nano | 7.2 | GPL-3.0 | text editor (`nano`), tools/build_nano.sh |
+| ncurses | 6.4-20240113 | MIT-style | curses for nano (static, built-in terminfo fallbacks, no database) |
+| Lua | 5.4.9 | MIT | demo package in `packages/` |
+| Kconfiglib | 14.1.0 | ISC | vendored in `scripts/kconfig/` (`make menuconfig`), license in `scripts/kconfig/LICENSE.kconfiglib` |
+| libX11, libxcb, libXt, libXmu, libXext, libXi, libXfixes, libICE, libSM, x11-apps (xeyes) | 1.8.7 / 1.15 / 1.2.1 / ... | MIT/X11 | statically linked into `third_party/xorg/xeyes` (recipe `tools/xorg/build_xclients.sh`) |
+| DejaVu Sans Mono | - | Bitstream Vera | source of the generated 8x16 console font |
+
+The `notux-kernel` project (https://github.com/notux-dev/notux-kernel, MIT) was the inspiration for the
+Linux-ABI + musl + mksh + OpenRC direction. No source code was copied from it: Nex is a 32-bit design
+and its Linux ABI layer was written for this tree.

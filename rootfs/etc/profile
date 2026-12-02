@@ -1,0 +1,8 @@
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export HOME=/root
+export USER=root
+export TERM=linux
+export SHELL=/bin/sh
+export ENV=/etc/mkshrc
+export PAGER=less
+umask 022

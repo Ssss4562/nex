@@ -1,0 +1,34 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_32, x86_64, arm]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-multilib python3 qemu-system-x86 qemu-system-arm gcc-arm-none-eabi xorriso grub-pc-bin mtools
+      - name: Build musl (x86_32 only)
+        if: matrix.arch == 'x86_32'
+        run: sudo scripts/setup-musl32.sh
+      - name: Smoke test in QEMU
+        run: scripts/smoke.sh ${{ matrix.arch }}
+      - name: Build ISO (x86_32)
+        if: matrix.arch == 'x86_32'
+        run: make iso
+      - uses: actions/upload-artifact@v4
+        if: matrix.arch == 'x86_32'
+        with: { name: nex-iso, path: build/nex.iso }
+  config:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every defconfig must load and generate autoconf.h
+        run: |
+          sudo apt-get update && sudo apt-get install -y python3
+          for c in configs/*_defconfig; do n=$(basename $c); make $n && python3 scripts/kconfig/genconfig.py --header-path /tmp/ac.h Kconfig; done

@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/bin/tcc -static -Wl,-Ttext=0x40000000 "$@"

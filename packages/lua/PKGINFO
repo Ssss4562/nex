@@ -1,0 +1,5 @@
+name=lua
+version=5.4.9
+arch=i686
+depends=
+description=Lua 5.4 scripting language (interpreter and compiler)

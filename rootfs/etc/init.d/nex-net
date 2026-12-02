@@ -1,0 +1,37 @@
+#!/sbin/openrc-run
+description="Configure networking (DHCP from the kernel, static fallback)"
+depend() { need nex-sysinit; provide net; }
+start() {
+	[ -r /etc/conf.d/nex-net ] && . /etc/conf.d/nex-net
+	: ${dhcp:=yes} ${ipaddr:=10.0.2.15} ${netmask:=255.255.255.0} ${gateway:=10.0.2.2} ${nameserver:=10.0.2.3}
+	ebegin "Bringing up loopback"
+	ifconfig lo 127.0.0.1 up
+	eend $?
+	if [ "$dhcp" = yes ]; then
+		ebegin "Waiting for DHCP lease (kernel client)"
+		i=0; st=
+		while [ $i -lt 25 ]; do
+			st=$(sed -n 's/^dhcp=//p' /proc/net/nex)
+			[ "$st" = bound ] || [ "$st" = static ] && break
+			[ "$(sed -n 's/^nic=//p' /proc/net/nex)" = none ] && break
+			sleep 1; i=$((i+1))
+		done
+		if [ "$st" = bound ]; then
+			ip=$(sed -n 's/^ip=//p' /proc/net/nex); dns=$(sed -n 's/^dns=//p' /proc/net/nex)
+			echo "nameserver $dns" > /etc/resolv.conf
+			eend 0
+			einfo "eth0: $ip (DHCP)"
+			return 0
+		fi
+		eend 1 "no DHCP answer, using static configuration"
+	fi
+	echo "nameserver $nameserver" > /etc/resolv.conf
+	ebegin "Bringing up eth0 ($ipaddr/$netmask via $gateway)"
+	ifconfig eth0 $ipaddr netmask $netmask up && route add default gw $gateway
+	eend $?
+}
+stop() {
+	ebegin "Taking eth0 down"
+	ifconfig eth0 down
+	eend 0
+}

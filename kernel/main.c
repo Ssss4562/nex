@@ -1,0 +1,191 @@
+#include "kernel.h"
+
+void sleep_ticks(uint32_t n);
+struct mbi { uint32_t flags, mem_lower, mem_upper, boot_dev, cmdline, mods_count, mods_addr;
+    uint32_t syms[4], mmap_len, mmap_addr, drives_len, drives_addr, cfg_table, loader_name, apm_table,
+             vbe_ctrl, vbe_mode_info;
+    uint16_t vbe_mode, vbe_seg, vbe_off, vbe_len;
+    uint32_t fb_lo, fb_hi, fb_pitch, fb_w, fb_h; uint8_t fb_bpp, fb_type; };
+struct mod { uint32_t start, end, cmd, pad; };
+extern uint32_t _kernel_end;
+extern uint32_t boot_time;
+void net_init(void);
+
+uint32_t rtc_unix_time(void);
+static void init_main(void){
+    struct file *f;
+    if (vfs_open("/dev/console",O_RDWR,&f)==0){
+        current->fds[0]=f; file_get(f); current->fds[1]=f; file_get(f); current->fds[2]=f;
+    }
+    current->cwd=vfs_lookup("/root",NULL);
+    klogf("[init] kernel init thread running, executing /sbin/init\n");
+    static char *argv[]={"/sbin/init",NULL};
+    static char *envp[]={"PATH=/bin:/sbin:/usr/bin:/usr/sbin","HOME=/root","TERM=linux","USER=root","SHELL=/bin/sh",NULL};
+    int e=do_execve("/sbin/init",argv,envp,NULL);
+    if (e) { argv[0]="/bin/init"; e=do_execve("/bin/init",argv,envp,NULL); }
+    kprintf("\x1b[1;31mFATAL: cannot exec /bin/init (%d)\x1b[0m\n",e);
+    for(;;) asm volatile("hlt");
+}
+
+extern char _binary_build_initrd_img_start[] __attribute__((weak));
+extern char _binary_build_initrd_img_end[] __attribute__((weak));
+struct mmap_ent { uint32_t size, base_lo, base_hi, len_lo, len_hi, type; } __attribute__((packed));
+static int has_opt1(const char *cmd, const char *opt){
+    if (!cmd) return 0; int l=strlen(opt);
+    for (const char *p=cmd;*p;p++) if ((p==cmd||p[-1]==' ') && !memcmp(p,opt,l) && (p[l]==0||p[l]==' ')) return 1;
+    return 0;
+}
+static void cpu_log(void){
+    uint32_t a,b,c,d,mx; char v[13];
+    asm volatile("cpuid":"=a"(mx),"=b"(b),"=c"(c),"=d"(d):"a"(0));
+    memcpy(v,&b,4); memcpy(v+4,&d,4); memcpy(v+8,&c,4); v[12]=0;
+    char model[49]; memset(model,0,sizeof model);
+    asm volatile("cpuid":"=a"(a):"a"(0x80000000):"ebx","ecx","edx");
+    if (a>=0x80000004){ for (int i=0;i<3;i++){ uint32_t r[4]; asm volatile("cpuid":"=a"(r[0]),"=b"(r[1]),"=c"(r[2]),"=d"(r[3]):"a"(0x80000002+i)); memcpy(model+16*i,r,16); } }
+    char *mp=model; while (*mp==' ') mp++;
+    klogf("[cpu] vendor %s, brand \"%s\", max cpuid leaf %u\n",v,*mp?mp:"(none)",mx);
+    if (mx>=1){
+        asm volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(1));
+        uint32_t fam=(a>>8)&15, mod=(a>>4)&15; if (fam==15) fam+=(a>>20)&0xFF; if (fam==6||fam==15) mod|=((a>>16)&15)<<4;
+        klogf("[cpu] family %u model %u stepping %u, apic id %u, %u logical cpu(s) reported\n",fam,mod,a&15,b>>24,(b>>16)&0xFF);
+        char fl[200]; int p=0;
+        static const struct { int reg; int bit; const char *n; } F[]={
+            {0,0,"fpu"},{0,3,"pse"},{0,4,"tsc"},{0,5,"msr"},{0,6,"pae"},{0,8,"cx8"},{0,9,"apic"},{0,15,"cmov"},{0,23,"mmx"},{0,24,"fxsr"},{0,25,"sse"},{0,26,"sse2"},
+            {1,0,"sse3"},{1,9,"ssse3"},{1,19,"sse4.1"},{1,20,"sse4.2"},{1,28,"avx"},{1,5,"vmx"},{1,31,"hypervisor"}};
+        for (unsigned i=0;i<sizeof F/sizeof F[0];i++){ uint32_t r=F[i].reg?c:d; if (r&(1u<<F[i].bit)) p+=ksnprintf(fl+p,sizeof fl-p,"%s ",F[i].n); }
+        klogf("[cpu] features: %s\n",fl);
+    }
+}
+static const char *mm_type(uint32_t t){ return t==1?"usable":t==2?"reserved":t==3?"ACPI reclaimable":t==4?"ACPI NVS":t==5?"bad":"?"; }
+static void mbi_log(uint32_t magic, struct mbi *mbi){
+    if (magic!=0x2BADB002){ klogf("[boot] not booted by a multiboot loader (magic %08x)\n",magic); return; }
+    klogf("[boot] multiboot info at %p, flags %08x\n",mbi,mbi->flags);
+    if (mbi->flags&(1u<<9)) klogf("[boot] loader: %s\n",(char*)mbi->loader_name);
+    if (mbi->flags&4) klogf("[boot] kernel command line: \"%s\"\n",(char*)mbi->cmdline);
+    if (mbi->flags&1) klogf("[boot] BIOS memory: %u KB lower, %u KB upper\n",mbi->mem_lower,mbi->mem_upper);
+    if (mbi->flags&(1u<<6)){
+        klogf("[e820] BIOS memory map:\n");
+        uint32_t p=mbi->mmap_addr, e=p+mbi->mmap_len; uint32_t usable=0;
+        while (p<e){ struct mmap_ent *x=(struct mmap_ent*)p;
+            klogf("[e820]   %08x%08x - %08x%08x  %s\n",x->base_hi,x->base_lo,
+                  x->base_lo+x->len_lo-1<x->base_lo?x->base_hi+x->len_hi+1:x->base_hi+x->len_hi,x->base_lo+x->len_lo-1,mm_type(x->type));
+            if (x->type==1 && !x->len_hi) usable+=x->len_lo>>10;
+            p+=x->size+4; }
+        klogf("[e820] usable below 4GB: %u KB\n",usable);
+    }
+}
+/* option present in the boot loader's command line or in the built-in CONFIG_CMDLINE */
+static int has_opt(const char *cmd, const char *opt){ return has_opt1(cmd,opt) || has_opt1(CONFIG_CMDLINE,opt); }
+void kmain(uint32_t magic, struct mbi *mbi){
+    serial_init();
+    uint32_t top=64u<<20;
+    if (magic==0x2BADB002 && (mbi->flags&1)) top=0x100000+mbi->mem_upper*1024;
+    uint32_t fulltop=top;                            /* all RAM the loader reported (up to ~4 GB); only the first 1 GB is identity-mapped */
+    if (top>0x40000000u) top=0x40000000u;
+    gdt_init(); idt_init();
+    pci_probe();                                   /* all buses; needed before paging to map NIC/GPU windows */
+    nic_mmio_hints();
+    lapic_early();
+    if (magic==0x2BADB002 && (mbi->flags&4) && has_opt1((char*)mbi->cmdline,"fbmove")){   /* debug: put the VGA BAR0 at 0xB0000000 (inside the user address range) like many real machines */
+        for (int i=0;i<pci_ndevs;i++){ struct pcidev *p=&pci_devs[i]; if ((p->cls>>24)==3 && p->hdr==0 && !(p->bar[0]&1)){
+            uint32_t c=pci_read(p->bus,p->dev,p->fn,4); pci_write(p->bus,p->dev,p->fn,4,c&~7u);
+            pci_write(p->bus,p->dev,p->fn,0x10,0xB0000000u|(p->bar[0]&0xF)); pci_write(p->bus,p->dev,p->fn,4,c);
+            p->bar[0]=pci_read(p->bus,p->dev,p->fn,0x10); break; } }
+    }
+    pmm_init(fulltop);
+    pmm_reserve(0x100000,((uint32_t)&_kernel_end));
+    uint32_t mstart=0, mend=0;
+    if (magic==0x2BADB002 && (mbi->flags&8) && mbi->mods_count){
+        struct mod *m=(struct mod*)mbi->mods_addr; mstart=m->start; mend=m->end;
+        pmm_reserve(mstart,mend);
+        pmm_reserve(mbi->mods_addr,mbi->mods_addr+mbi->mods_count*16);
+        if (m->cmd) pmm_reserve(m->cmd,m->cmd+256);
+        if (mstart>=top) vmm_ram_hint[0]=mstart, vmm_ram_hint[1]=mend-1;
+    }
+    if (magic==0x2BADB002){                          /* GRUB's own bookkeeping must survive until we are done with it */
+        pmm_reserve((uint32_t)mbi,(uint32_t)mbi+sizeof *mbi);
+        if (mbi->flags&4) pmm_reserve(mbi->cmdline,mbi->cmdline+256);
+        if (mbi->flags&(1u<<9)) pmm_reserve(mbi->loader_name,mbi->loader_name+64);
+        if (mbi->flags&(1u<<6)) pmm_reserve(mbi->mmap_addr,mbi->mmap_addr+mbi->mmap_len);
+    }
+    uint32_t hsz=top/3; if (hsz>((uint32_t)CONFIG_HEAP_MAX_MB<<20)) hsz=(uint32_t)CONFIG_HEAP_MAX_MB<<20;
+    uint32_t hb=pmm_alloc_range(hsz/PAGE_SIZE);
+    if (!hb) { hsz=8u<<20; hb=pmm_alloc_range(hsz/PAGE_SIZE); }
+    heap_init(hb,hsz);
+    int nofb=has_opt1(CONFIG_CMDLINE,"nofb") || (magic==0x2BADB002 && (mbi->flags&4) && has_opt((char*)mbi->cmdline,"nofb"));
+    uint32_t fbbar=0; pci_find(3,0,&fbbar); fbbar&=~0xFu;
+    uint32_t mfb=0, mpitch=0, mw=0, mh=0, mbpp=0;
+    if (!nofb && magic==0x2BADB002 && (mbi->flags&(1u<<12)) && mbi->fb_type==1 && mbi->fb_hi==0){
+        mfb=mbi->fb_lo; mpitch=mbi->fb_pitch; mw=mbi->fb_w; mh=mbi->fb_h; mbpp=mbi->fb_bpp;
+        if (mfb>=0x100000u*64) fbbar=mfb&~0x3FFFFFu;
+    }
+    vmm_init(top,fbbar);
+    int fbok=nofb?-1:fb_init(mfb,mpitch,mw,mh,mbpp);
+    if (nofb) fb_disable();
+    console_init();
+    kprintf("\x1b[1;36mNex " CONFIG_VERSION "\x1b[0m  i386 Unix-like kernel  (built " __DATE__ " " __TIME__ ")\n");
+    klogf("[boot] kernel image: %p - %p (%u KB), stack/GDT/IDT/PIC remapped to vectors 32-47 done\n",(void*)0x100000,&_kernel_end,((uint32_t)&_kernel_end-0x100000)>>10);
+#if CONFIG_VERBOSE_BOOT
+    mbi_log(magic,mbi);
+    cpu_log();
+#endif
+    klogf("[mem] %u MB RAM used, kernel heap %u MB at %p, 4MB-page identity map, PSE on\n",top>>20,hsz>>20,(void*)hb);
+    for (int k=0;k<16;k++) if (vmm_mmio_hint[k]) klogf("[mem] NIC MMIO window mapped uncached: %08x - %08x\n",vmm_mmio_hint[k]&~0x3FFFFFu,(vmm_mmio_hint[k]&~0x3FFFFFu)+0x3FFFFF);
+    if (fbok<0) klogf("[fb ] no linear framebuffer%s: using %s VGA text console (80x25)\n",nofb?" (nofb option)":"", "legacy");
+    else klogf("[fb ] %s %ux%ux32, pitch %u, phys %08x -> %ux%u text cells\n",fbok==1?"GRUB/VESA linear framebuffer":"Bochs VBE",fbi.width,fbi.height,fbi.pitch,fbi.phys,fbi.width/8,fbi.height/16);
+#if CONFIG_VERBOSE_BOOT
+    pci_scan();
+#endif
+    boot_time=rtc_unix_time();
+    klogf("[rtc] wall clock %u (unix time)\n",boot_time);
+    pit_init(100);
+    if (has_opt(magic==0x2BADB002&&(mbi->flags&4)?(char*)mbi->cmdline:NULL,"irq0off")){ outb(0x21,inb(0x21)|1); klogf("[pit] debug option irq0off: IRQ0 masked on the 8259 (simulates machines where the timer interrupt never arrives)\n"); }
+    klogf("[pit] 100 Hz timer on IRQ0\n");
+    keyboard_init(); mouse_init();
+    klogf("[kbd] PS/2 keyboard IRQ1, mouse IRQ12\n");
+    vfs_init();
+    klogf("[vfs] root filesystem initialised\n");
+    ata_init();
+    {
+        int mod_ok=mend && (mend-mstart)>=8 && *(uint32_t*)mstart==0x4452584E;
+        if (mend){
+            uint32_t *w=(uint32_t*)mstart;
+            klogf("[initrd] boot-loader module %08x-%08x (%u KB), first words %08x %08x %08x %08x -> %s\n",mstart,mend,(mend-mstart)>>10,w[0],w[1],w[2],w[3],mod_ok?"ok":"BAD (expected 4452584e)");
+        } else klogf("[initrd] no boot-loader module\n");
+        if (mod_ok) initrd_load(mstart,mend);
+        else if ((uint32_t)_binary_build_initrd_img_start){
+            uint32_t es=(uint32_t)_binary_build_initrd_img_start, ee=(uint32_t)_binary_build_initrd_img_end;
+            klogf("[initrd] using the initrd embedded in the kernel image (%08x-%08x, %u KB)\n",es,ee,(ee-es)>>10);
+            initrd_load(es,ee);
+        } else klogf("[initrd] NO usable initrd: the system cannot start\n");
+    }
+    snapshot_restore();
+    sched_init();
+    klogf("[sched] round-robin scheduler up\n");
+    task_kthread(init_main,"init");
+    net_init();
+#if CONFIG_USB_EHCI
+    if ((magic==0x2BADB002 && (mbi->flags&4) && has_opt((char*)mbi->cmdline,"usb")) || has_opt1(CONFIG_CMDLINE,"usb")) usb_start();
+    else klogf("[usb] driver not started (add the kernel option 'usb' - GRUB entry \"USB HID\" - to take USB controllers over from the BIOS)\n");
+#endif
+    klogf("[boot] enabling interrupts, starting /sbin/init\n");
+    asm volatile("sti");
+#if CONFIG_LAPIC_TIMER_FALLBACK
+    if (irq0_alive(400)) klogf("[irq] 8259/PIT timer interrupts OK (%u ticks so far)\n",ticks);
+    else {
+        klogf("[irq] WARNING: no timer interrupt from the 8259/PIT within 400 ms - legacy IRQ routing differs on this machine\n");
+        if (!lapic_present()) klogf("[irq] FATAL: no Local APIC either - no tick source, the system cannot schedule\n");
+        else {
+            int r=lapic_timer_start(100);
+            if (r) klogf("[irq] Local APIC timer failed (%d)\n",r);
+            else klogf("[irq] using the Local APIC timer; PS/2 keyboard/mouse are polled from the tick\n");
+        }
+    }
+#endif
+#if CONFIG_BOOT_TRACE
+    { uint32_t next=ticks+200; int n=0;
+      for (;;){ asm volatile("hlt"); if (n<3 && ticks>=next){ n++; next+=200; klogf("[wd] idle loop alive, ticks %u\n",ticks); sched_dump(); } } }
+#else
+    for (;;) asm volatile("hlt");
+#endif
+}

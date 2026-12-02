@@ -1,0 +1,5 @@
+third_party/** binary
+*.iso binary
+*.img binary
+*.xkm binary
+* text=auto eol=lf

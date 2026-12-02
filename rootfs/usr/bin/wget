@@ -1,0 +1,39 @@
+#!/bin/sh
+# wget for Nex: GNU-wget-style frontend on top of curl (http, https, ftp; redirects; resume)
+out= dir= q= cont= ua= hdr= insec= tries= to= urls=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -O) out=$2; shift;; -O*) out=${1#-O};; --output-document=*) out=${1#*=};;
+    -P) dir=$2; shift;; -P*) dir=${1#-P};; --directory-prefix=*) dir=${1#*=};;
+    -q|--quiet|-nv|--no-verbose) q=1;;
+    -c|--continue) cont=1;;
+    -U) ua=$2; shift;; --user-agent=*) ua=${1#*=};;
+    --header) hdr="$hdr -H $2"; shift;; --header=*) hdr="$hdr -H ${1#*=}";;
+    --no-check-certificate) insec=1;;
+    -T|--timeout) to=$2; shift;; --timeout=*) to=${1#*=};;
+    -t|--tries) tries=$2; shift;; --tries=*) tries=${1#*=};;
+    -h|--help) echo "usage: wget [-q] [-c] [-O file] [-P dir] [-U agent] [--header H] [--no-check-certificate] URL..."; exit 0;;
+    -V|--version) echo "wget (Nex, curl frontend)"; exit 0;;
+    --) shift; urls="$urls $*"; break;;
+    -*) ;;                      # unknown switches are ignored
+    *) urls="$urls $1";;
+  esac; shift
+done
+[ -n "$urls" ] || { echo "wget: missing URL" >&2; exit 1; }
+rc=0
+for u in $urls; do
+  case "$u" in *://*) ;; *) u="http://$u";; esac
+  f=$out
+  if [ -z "$f" ]; then f=${u%%[?#]*}; f=${f##*/}; [ -n "$f" ] && case "$u" in *://*/*) ;; *) f=;; esac; [ -n "$f" ] || f=index.html; [ -n "$dir" ] && f="$dir/$f"; fi
+  [ -n "$dir" ] && [ -n "$out" ] && case "$out" in /*|-) ;; *) f="$dir/$out";; esac
+  [ -n "$dir" ] && mkdir -p "$dir"
+  set -- -L --fail --retry "${tries:-2}"
+  [ -n "$q" ] && set -- "$@" -s -S || set -- "$@" -#
+  [ -n "$cont" ] && set -- "$@" -C -
+  [ -n "$ua" ] && set -- "$@" -A "$ua"
+  [ -n "$insec" ] && set -- "$@" -k
+  [ -n "$to" ] && set -- "$@" --max-time "$to"
+  if [ "$f" = - ]; then curl "$@" $hdr "$u" || rc=1
+  else [ -z "$q" ] && echo "--  $u  ->  $f"; curl "$@" $hdr -o "$f" "$u" || { rc=1; [ -s "$f" ] || rm -f "$f"; }; fi
+done
+exit $rc

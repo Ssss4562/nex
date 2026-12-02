@@ -1,0 +1,16 @@
+#!/bin/sh
+# Start the real X.Org server (Xfbdev on /dev/fb0), the JWM window manager and a first terminal.
+# usage: startx [client ...]   (with arguments: run that client instead of the default terminal)
+export DISPLAY=:0
+export XFILESEARCHPATH='/usr/share/X11/app-defaults/%N%C:/usr/share/X11/app-defaults/%N'
+[ -x /usr/bin/Xfbdev ] || { echo "startx: /usr/bin/Xfbdev missing"; exit 1; }
+mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix
+rm -f /tmp/.X0-lock /tmp/.X11-unix/X0
+FP=/usr/share/fonts/X11/misc; [ -f $FP/fonts.dir ] && FPOPT="-fp $FP,built-ins" || FPOPT=
+/usr/bin/Xfbdev :0 -keybd nex -mouse nex -nolisten tcp -ac -nolock $FPOPT >/tmp/Xfbdev.log 2>&1 &
+XPID=$!
+i=0; while [ ! -S /tmp/.X11-unix/X0 ] && [ $i -lt 40 ]; do sleep 1; i=$((i+1)); kill -0 $XPID 2>/dev/null || { echo "startx: X server died:"; cat /tmp/Xfbdev.log; exit 1; }; done
+[ -S /tmp/.X11-unix/X0 ] || { echo "startx: X server did not come up in 40 s - killing it"; kill $XPID 2>/dev/null; sleep 1; cat /tmp/Xfbdev.log; exit 1; }
+if [ -x /usr/bin/jwm ]; then /usr/bin/jwm >/tmp/jwm.log 2>&1 & else xsetroot_dummy=1; fi
+if [ $# -gt 0 ]; then "$@" & else /bin/xterm & fi
+wait $XPID

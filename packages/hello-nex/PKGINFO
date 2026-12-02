@@ -1,0 +1,5 @@
+name=hello-nex
+version=1.0
+arch=any
+depends=
+description=Tiny demo package

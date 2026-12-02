@@ -1,0 +1,5 @@
+name=lua-demo
+version=0.2
+arch=any
+depends=lua
+description=Demo scripts that need the lua package (dependency test)

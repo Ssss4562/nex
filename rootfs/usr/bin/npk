@@ -1,0 +1,211 @@
+#!/bin/sh
+# npk - Nex package manager (POSIX sh; needs busybox tar/sha256sum/find/awk and curl or wget)
+# Package = gzip'ed tar "<name>-<version>.npk" with .PKGINFO (key=value) and files rooted at "/".
+# Repo   = HTTP(S) directory containing the packages and a text file "npk-index":
+#          name|version|file|sha256|size|dep1,dep2|description
+NPK_VERSION=1.0
+DB=${NPK_DB:-/var/lib/npk}
+CACHE=${NPK_CACHE:-/var/cache/npk}
+REPOS=${NPK_REPOS:-/etc/npk/repos}
+ROOT=${NPK_ROOT:-}
+FORCE=0
+
+die()  { echo "npk: error: $*" >&2; exit 1; }
+warn() { echo "npk: warning: $*" >&2; }
+msg()  { echo ">>> $*"; }
+
+fetch() { # url dest
+	if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 2 -o "$2" "$1"
+	else wget -q -O "$2" "$1"; fi
+}
+is_installed() { [ -f "$ROOT$DB/installed/$1/info" ]; }
+inst_version() { sed -n 's/^version=//p' "$ROOT$DB/installed/$1/info"; }
+idx_lookup() { # name -> best (last) index line
+	[ -f "$ROOT$DB/index" ] || return 1
+	awk -F'|' -v n="$1" '$1==n {l=$0} END {if (l=="") exit 1; print l}' "$ROOT$DB/index"
+}
+need_root_dirs() { mkdir -p "$ROOT$DB/installed" "$ROOT$CACHE"; }
+
+cmd_update() {
+	need_root_dirs
+	[ -f "$ROOT$REPOS" ] || die "no repositories configured in $REPOS"
+	: > "$ROOT$DB/index.new"
+	while read -r url; do
+		case "$url" in ''|'#'*) continue;; esac
+		msg "fetching $url/npk-index"
+		if fetch "$url/npk-index" "$ROOT$CACHE/index.tmp"; then
+			awk -F'|' -v u="$url" 'NF>=4 {print $0 "|" u}' "$ROOT$CACHE/index.tmp" >> "$ROOT$DB/index.new"
+		else warn "cannot fetch index from $url"; fi
+	done < "$ROOT$REPOS"
+	rm -f "$ROOT$CACHE/index.tmp"
+	mv "$ROOT$DB/index.new" "$ROOT$DB/index"
+	msg "$(wc -l < "$ROOT$DB/index") packages available"
+}
+
+cmd_search() {
+	[ -f "$ROOT$DB/index" ] || die "no index; run 'npk update' first"
+	awk -F'|' -v p="$1" 'tolower($1 $7) ~ tolower(p) {printf "%-18s %-10s %s\n", $1, $2, $7}' "$ROOT$DB/index" | sort -u
+}
+
+cmd_info() {
+	l=$(idx_lookup "$1") || die "package '$1' not found"
+	echo "$l" | awk -F'|' '{printf "Name:         %s\nVersion:      %s\nSize:         %s bytes\nDepends:      %s\nDescription:  %s\nFile:         %s\nSHA256:       %s\nRepository:   %s\n",$1,$2,$5,$6,$7,$3,$4,$8}'
+	is_installed "$1" && echo "Installed:    yes ($(inst_version "$1"))"
+	return 0
+}
+
+ORDER=""; SEEN=""
+visit() {
+	case " $SEEN " in *" $1 "*) return 0;; esac
+	SEEN="$SEEN $1"
+	l=$(idx_lookup "$1") || { echo "npk: error: package '$1' not found in the index" >&2; return 1; }
+	deps=$(echo "$l" | awk -F'|' '{print $6}' | tr ',' ' ')
+	for d in $deps; do
+		is_installed "$d" && continue
+		visit "$d" || return 1
+	done
+	ORDER="$ORDER $1"
+}
+
+install_file() { # path-to-npk
+	f=$1
+	stage="$ROOT$CACHE/stage.$$"; rm -rf "$stage"; mkdir -p "$stage"
+	tar -xzf "$f" -C "$stage" || { rm -rf "$stage"; die "cannot unpack $f"; }
+	[ -f "$stage/.PKGINFO" ] || { rm -rf "$stage"; die "$f has no .PKGINFO"; }
+	name=$(sed -n 's/^name=//p' "$stage/.PKGINFO"); ver=$(sed -n 's/^version=//p' "$stage/.PKGINFO")
+	[ -n "$name" ] && [ -n "$ver" ] || { rm -rf "$stage"; die "$f: bad .PKGINFO"; }
+	( cd "$stage" && find . \( -type f -o -type l \) ! -name .PKGINFO ! -name .post-install ! -name .pre-remove ! -name .files | sed 's#^\./#/#' | sort ) > "$stage/.files"
+	# file conflicts with other packages
+	if [ "$FORCE" = 0 ]; then
+		for pkgdir in "$ROOT$DB"/installed/*/; do
+			[ -f "$pkgdir/files" ] || continue
+			[ "$(basename "$pkgdir")" = "$name" ] && continue
+			c=$(grep -Fx -f "$stage/.files" "$pkgdir/files" | head -1)
+			[ -n "$c" ] && { rm -rf "$stage"; die "$c is already owned by $(basename "$pkgdir") (use --force)"; }
+		done
+	fi
+	msg "installing $name $ver"
+	( cd "$stage" && find . ! -name . ! -name .PKGINFO ! -name .post-install ! -name .pre-remove ! -name .files | sed 's#^\./##' | while read -r p; do
+		if [ -d "$p" ] && [ ! -L "$p" ]; then mkdir -p "$ROOT/$p"; else mkdir -p "$ROOT/$(dirname "$p")"; cp -a "$p" "$ROOT/$p"; fi
+	done )
+	mkdir -p "$ROOT$DB/installed/$name"
+	cp "$stage/.PKGINFO" "$ROOT$DB/installed/$name/info"
+	cp "$stage/.files" "$ROOT$DB/installed/$name/files"
+	[ -f "$stage/.pre-remove" ] && cp "$stage/.pre-remove" "$ROOT$DB/installed/$name/pre-remove"
+	if [ -f "$stage/.post-install" ] && [ -z "$ROOT" ]; then sh "$stage/.post-install" || warn "post-install script of $name failed"; fi
+	rm -rf "$stage"
+}
+
+cmd_install() {
+	[ $# -gt 0 ] || die "usage: npk install <package|file.npk>..."
+	need_root_dirs
+	ORDER=""; SEEN=""; files=""
+	for a in "$@"; do
+		case "$a" in
+		*.npk) [ -f "$a" ] || die "no such file: $a"; files="$files $a" ;;
+		*) if is_installed "$a" && [ "$FORCE" = 0 ]; then echo "$a is already installed"; else visit "$a" || exit 1; fi ;;
+		esac
+	done
+	for p in $ORDER; do
+		l=$(idx_lookup "$p"); file=$(echo "$l" | cut -d'|' -f3); sum=$(echo "$l" | cut -d'|' -f4); repo=$(echo "$l" | cut -d'|' -f8)
+		dest="$ROOT$CACHE/$file"
+		msg "downloading $file"
+		fetch "$repo/$file" "$dest" || die "download failed: $repo/$file"
+		got=$(sha256sum "$dest" | cut -d' ' -f1)
+		[ "$got" = "$sum" ] || { rm -f "$dest"; die "checksum mismatch for $file"; }
+		install_file "$dest"
+	done
+	for f in $files; do install_file "$f"; done
+	[ -z "$ROOT" ] && sync
+	msg "done"
+}
+
+cmd_remove() {
+	[ $# -gt 0 ] || die "usage: npk remove <package>..."
+	for p in "$@"; do
+		is_installed "$p" || die "$p is not installed"
+		if [ "$FORCE" = 0 ]; then
+			for d in "$ROOT$DB"/installed/*/; do
+				n=$(basename "$d"); [ "$n" = "$p" ] && continue
+				sed -n 's/^depends=//p' "$d/info" | tr ',' ' ' | tr ' ' '\n' | grep -qx "$p" && die "$n depends on $p (use --force)"
+			done
+		fi
+		msg "removing $p $(inst_version "$p")"
+		[ -f "$ROOT$DB/installed/$p/pre-remove" ] && [ -z "$ROOT" ] && sh "$ROOT$DB/installed/$p/pre-remove"
+		while read -r f; do rm -f "$ROOT$f"; rmdir -p "$ROOT$(dirname "$f")" 2>/dev/null; done < "$ROOT$DB/installed/$p/files"
+		rm -rf "$ROOT$DB/installed/$p"
+	done
+	[ -z "$ROOT" ] && sync
+	return 0
+}
+
+cmd_upgrade() {
+	need_root_dirs; up=""
+	for d in "$ROOT$DB"/installed/*/; do
+		[ -f "$d/info" ] || continue
+		n=$(basename "$d"); cur=$(inst_version "$n"); l=$(idx_lookup "$n") || continue
+		new=$(echo "$l" | cut -d'|' -f2)
+		[ "$cur" != "$new" ] && { echo "$n: $cur -> $new"; up="$up $n"; }
+	done
+	[ -z "$up" ] && { echo "everything is up to date"; return 0; }
+	FORCE=1; cmd_install $up
+}
+
+cmd_list() {
+	for d in "$ROOT$DB"/installed/*/; do [ -f "$d/info" ] && printf "%-18s %s\n" "$(basename "$d")" "$(sed -n 's/^version=//p' "$d/info")"; done
+	return 0
+}
+cmd_files() { is_installed "$1" || die "$1 is not installed"; cat "$ROOT$DB/installed/$1/files"; }
+cmd_owns() { for d in "$ROOT$DB"/installed/*/; do grep -qFx "$1" "$d/files" 2>/dev/null && { basename "$d"; return 0; }; done; die "no package owns $1"; }
+
+cmd_build() { # npk build <srcdir> : srcdir/PKGINFO + srcdir/files/ -> name-version.npk
+	src=$1; [ -d "$src" ] && [ -f "$src/PKGINFO" ] || die "usage: npk build <dir with PKGINFO and files/>"
+	name=$(sed -n 's/^name=//p' "$src/PKGINFO"); ver=$(sed -n 's/^version=//p' "$src/PKGINFO")
+	[ -n "$name" ] && [ -n "$ver" ] || die "PKGINFO needs name= and version="
+	tmp=$(mktemp -d); mkdir -p "$tmp/pkg"
+	[ -d "$src/files" ] && cp -a "$src/files/." "$tmp/pkg/"
+	cp "$src/PKGINFO" "$tmp/pkg/.PKGINFO"
+	for h in post-install pre-remove; do [ -f "$src/$h" ] && cp "$src/$h" "$tmp/pkg/.$h"; done
+	out="$name-$ver.npk"
+	( cd "$tmp/pkg" && tar -czf "$OLDPWD/$out" . ) || die "tar failed"
+	rm -rf "$tmp"; msg "built $out ($(wc -c < "$out") bytes)"
+}
+
+cmd_index() { # npk index <dir> : writes <dir>/npk-index
+	dir=${1:-.}; : > "$dir/npk-index"
+	for f in "$dir"/*.npk; do
+		[ -f "$f" ] || continue
+		info=$(tar -xzOf "$f" .PKGINFO) || die "cannot read $f"
+		g() { echo "$info" | sed -n "s/^$1=//p" | head -1; }
+		printf '%s|%s|%s|%s|%s|%s|%s\n' "$(g name)" "$(g version)" "$(basename "$f")" "$(sha256sum "$f" | cut -d' ' -f1)" "$(wc -c < "$f")" "$(g depends)" "$(g description)" >> "$dir/npk-index"
+	done
+	msg "$(wc -l < "$dir/npk-index") packages indexed in $dir/npk-index"
+}
+
+usage() {
+	cat <<USAGE
+npk $NPK_VERSION - Nex package manager
+usage: npk [--force] <command> [args]
+  update                update the package index from $REPOS
+  search <text>         search the index
+  info <pkg>            show package details
+  install <pkg|file>... install packages (with dependencies) or local .npk files
+  remove <pkg>...       remove packages
+  upgrade               upgrade installed packages
+  list                  list installed packages
+  files <pkg>           list files of an installed package
+  owns <path>           find the package owning a file
+  build <dir>           build a .npk from <dir>/PKGINFO + <dir>/files/
+  index <dir>           generate <dir>/npk-index for a directory of .npk files
+USAGE
+}
+
+[ "$1" = "--force" ] && { FORCE=1; shift; }
+cmd=$1; [ $# -gt 0 ] && shift
+case "$cmd" in
+	update) cmd_update "$@";; search) cmd_search "$@";; info) cmd_info "$@";; install|add) cmd_install "$@";;
+	remove|del) cmd_remove "$@";; upgrade) cmd_upgrade "$@";; list) cmd_list "$@";; files) cmd_files "$@";;
+	owns) cmd_owns "$@";; build) cmd_build "$@";; index) cmd_index "$@";;
+	''|help|-h|--help) usage;;
+	*) usage >&2; exit 1;;
+esac

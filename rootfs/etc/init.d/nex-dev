@@ -1,0 +1,7 @@
+#!/sbin/openrc-run
+description="Check core device nodes"
+start() {
+	ebegin "Checking /dev nodes"
+	[ -c /dev/console ] && [ -c /dev/null ]
+	eend $?
+}

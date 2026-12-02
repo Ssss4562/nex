@@ -1,0 +1,258 @@
+# Nex kernel configuration (Kconfig language; edited with `make menuconfig`)
+mainmenu "Nex kernel configuration"
+
+config VERSION
+	string "Version string"
+	default "0.01"
+	help
+	  Shown in the boot banner, /proc/version, uname and the GRUB menu.
+
+choice ARCH
+	prompt "Target architecture"
+	default ARCH_X86_32
+
+config ARCH_X86_32
+	bool "x86 32-bit (i386) - the complete Nex kernel"
+	help
+	  The full system: processes, VFS, TCP/IP, USB, X.Org, musl userland.
+
+config ARCH_X86_64
+	bool "x86 64-bit (long mode) - bring-up kernel only"
+	help
+	  Boots in long mode (multiboot, GRUB or QEMU -kernel): serial + VGA console,
+	  memory map, CPUID, PCI scan, IDT, PIT timer. Processes/VFS/network are NOT ported yet.
+
+config ARCH_ARM
+	bool "ARM 32-bit (ARMv7-A, QEMU virt) - bring-up kernel only"
+	help
+	  Boots on the QEMU "virt" machine: PL011 UART console, CPU id, device tree probe,
+	  GICv2 + generic timer tick. Processes/VFS/network are NOT ported yet.
+
+endchoice
+
+config ARCH_NAME
+	string
+	default "x86_32" if ARCH_X86_32
+	default "x86_64" if ARCH_X86_64
+	default "arm" if ARCH_ARM
+
+config CMDLINE
+	string "Built-in kernel command line (appended to the boot loader's)"
+	default ""
+	help
+	  Space separated options: usb, nofb, ...
+
+menu "Kernel core"
+	depends on ARCH_X86_32
+
+config VERBOSE_BOOT
+	bool "Detailed boot log (CPUID, e820, PCI BARs, ...)"
+	default y
+
+config KSTACK_SIZE
+	int "Kernel stack size per task (bytes)"
+	range 8192 65536
+	default 16384
+	help
+	  The TCP send path keeps ~6 KB of frame buffers on the stack: do not go below 16384.
+
+config HEAP_MAX_MB
+	int "Maximum kernel heap (MB)"
+	range 8 512
+	default 64
+
+config HEAP_DEBUG
+	bool "Periodic kernel heap consistency check"
+	default y
+	help
+	  Walks the heap block chain every 64th system call and logs [heap] CORRUPTED once.
+
+config IRQ_MASK_UNUSED
+	bool "Keep unused 8259 interrupt lines masked (storm protection)"
+	default y
+
+config LAPIC_TIMER_FALLBACK
+	bool "Local APIC timer fallback when the 8259/PIT IRQ0 never arrives"
+	default y
+	help
+	  Needed on machines (many modern laptops) where the legacy timer interrupt is not delivered.
+	  Also switches PS/2 keyboard/mouse to polling in that case.
+
+config BOOT_TRACE
+	bool "Boot diagnostics: first system calls, exec log, periodic task dump"
+	default y
+	help
+	  Prints [sc] lines for the first 40 system calls, [exec] lines for the first programs and a task table
+	  ([wd]) every 2 seconds for the first 12 seconds. Helps to find where a boot stalls on real hardware.
+
+config EMBED_INITRD
+	bool "Also build nex-full.bin with the initrd linked into the kernel image"
+	default y
+	help
+	  Works around boot loaders (e.g. Ventoy) that deliver the initrd module damaged.
+	  The kernel uses the embedded copy when the module is missing or invalid.
+
+endmenu
+
+menu "Console and video"
+	depends on ARCH_X86_32
+
+config CONSOLE_SHADOW
+	bool "RAM shadow buffer for the framebuffer console"
+	default y
+	help
+	  Scrolling never reads video memory (reads over PCIe are ~100x slower than writes).
+
+config FB_WRITE_COMBINING
+	bool "Map the framebuffer write-combining (PAT)"
+	default y
+	help
+	  Falls back to uncached when the CPU has no PAT. All mappings (kernel and mmap) use the same type.
+
+config VGA_TEXT_FALLBACK
+	bool "VGA text console fallback when no linear framebuffer exists"
+	default y
+
+endmenu
+
+menu "Networking"
+	depends on ARCH_X86_32
+
+config NET_DHCP
+	bool "Kernel DHCP client (static 10.0.2.15 fallback)"
+	default y
+
+comment "Network adapters"
+
+config NIC_RTL8139
+	bool "Realtek RTL8139"
+	default y
+
+config NIC_E1000
+	bool "Intel e1000 / e1000e (legacy descriptors)"
+	default y
+
+config NIC_RTL8169
+	bool "Realtek RTL8168 / RTL8169 / RTL810x"
+	default y
+
+config NIC_PCNET
+	bool "AMD PCnet32 (VirtualBox default)"
+	default y
+
+config NIC_VIRTIO
+	bool "virtio-net (legacy)"
+	default y
+
+endmenu
+
+menu "USB"
+	depends on ARCH_X86_32
+
+config USB_EHCI
+	bool "EHCI host controller + hubs + HID keyboard/mouse (boot option 'usb')"
+	default y
+
+endmenu
+
+menu "Userland packages (initrd contents)"
+	depends on ARCH_X86_32
+
+config PKG_NPK
+	bool "npk package manager script"
+	default y
+
+config PKG_NET_TOOLS
+	bool "curl + wget (curl frontend)"
+	default y
+
+config PKG_NANO
+	bool "nano 7.2"
+	default y
+
+config PKG_FASTFETCH
+	bool "fastfetch 2.48"
+	default y
+
+config PKG_XNEX
+	bool "Xnex (own small X server) + xterm/xclock/xedit"
+	default y
+
+config PKG_XORG
+	bool "X.Org server 1.19.6 (Xfbdev) + startx"
+	default y
+
+config PKG_WM
+	bool "JWM window manager + X bitmap fonts (misc-fixed, incl. Cyrillic)"
+	default y
+	depends on PKG_XORG
+
+config PKG_XEYES
+	bool "xeyes (real X.Org client)"
+	default y
+	depends on PKG_XORG
+
+config PKG_XCLOCK
+	bool "xclock (real X.Org client, Athena widgets); off = tiny built-in clock"
+	default y
+	depends on PKG_XORG
+
+config PKG_TCC
+	bool "tcc C compiler (cc/tcc/gcc wrapper, musl headers and libs)"
+	default y
+
+config PKG_PYTHON
+	bool "Python 3.12 (static musl, precompiled stdlib, no ssl/sqlite/ctypes)"
+	default y
+
+config PKG_XAPPS
+	bool "more x11-apps (xcalc, xlogo, oclock, ico, xgc, xmag, bitmap, xman, ...)"
+	default y
+	depends on PKG_XORG
+
+config PKG_DEBUG_TOOLS
+	bool "debug helpers (udptest, gaitest)"
+	default n
+
+endmenu
+
+menu "x86_64 bring-up options"
+	depends on ARCH_X86_64
+
+config X64_SERIAL
+	bool "Log to COM1 (115200 8N1)"
+	default y
+
+config X64_VGA
+	bool "Log to VGA text console"
+	default y
+
+config X64_TIMER_HZ
+	int "PIT timer frequency (Hz)"
+	range 20 1000
+	default 100
+
+config X64_PCI_SCAN
+	bool "Enumerate PCI devices at boot"
+	default y
+
+endmenu
+
+menu "ARM bring-up options"
+	depends on ARCH_ARM
+
+choice ARM_MACHINE
+	prompt "Machine"
+	default ARM_MACH_VIRT
+
+config ARM_MACH_VIRT
+	bool "QEMU virt (Cortex-A15, PL011 @ 0x09000000, GICv2 @ 0x08000000)"
+
+endchoice
+
+config ARM_TIMER_HZ
+	int "Generic timer tick frequency (Hz)"
+	range 10 1000
+	default 100
+
+endmenu

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Nex: X.Org asks xkbcomp to compile the keymap it pipes in on stdin and to write <out>.xkm (last argument).
+# The keymap is precompiled at build time (us + ru, Alt+Shift toggles), so we just discard the input and copy it.
+for a in "$@"; do out=$a; done
+cat >/dev/null
+cp /usr/share/X11/xkb/compiled/default.xkm "$out"

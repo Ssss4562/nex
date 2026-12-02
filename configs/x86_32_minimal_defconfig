@@ -1,0 +1,10 @@
+# smallest useful x86_32 system: no USB, one NIC family, no X
+CONFIG_ARCH_X86_32=y
+CONFIG_VERBOSE_BOOT=n
+# CONFIG_NIC_RTL8139 is not set
+# CONFIG_NIC_PCNET is not set
+# CONFIG_NIC_VIRTIO is not set
+# CONFIG_USB_EHCI is not set
+# CONFIG_PKG_XORG is not set
+# CONFIG_PKG_XNEX is not set
+# CONFIG_PKG_FASTFETCH is not set

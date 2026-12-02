@@ -1,0 +1,2 @@
+# one repository base URL per line (must contain npk-index)
+http://10.0.2.2:8000/repo

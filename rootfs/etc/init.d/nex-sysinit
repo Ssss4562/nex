@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+description="Create runtime directories and set the hostname"
+depend() { need nex-dev; }
+start() {
+	ebegin "Preparing runtime directories"
+	mkdir -p /run/openrc /var/run /var/log /var/lib /tmp
+	chmod 1777 /tmp
+	eend $?
+	if [ -r /etc/hostname ]; then
+		ebegin "Setting hostname to $(cat /etc/hostname)"
+		hostname -F /etc/hostname
+		eend $?
+	fi
+}

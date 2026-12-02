@@ -1,0 +1,7 @@
+# Network configuration for eth0
+# dhcp=yes: the kernel DHCP client is used; if no server answers the static values below apply.
+dhcp=yes
+ipaddr=10.0.2.15
+netmask=255.255.255.0
+gateway=10.0.2.2
+nameserver=10.0.2.3
