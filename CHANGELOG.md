@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- **Audio**: Intel HD Audio driver (`kernel/audio.c`, polling) with an OSS-style `/dev/dsp` (S16LE/U8, mono/stereo, any sample rate, native 48 kHz stereo); verified in QEMU (`-device intel-hda -device hda-duplex`)
 - **oksh** (OpenBSD ksh, portable port) as `/usr/bin/oksh`
 - **tcc** C compiler in the image (`cc`/`tcc`/`gcc` wrapper, musl headers and libs); the ELF loader now supplies `AT_PHDR` when a linker does not map the program headers
 - **Python 3.12** (static musl, precompiled stdlib, no ssl/sqlite/ctypes) and 16 more **x11-apps** (xcalc, xlogo, oclock, ico, xgc, xmag, bitmap, xman, ...) plus the real **xclock**; build scripts in `tools/xorg/`

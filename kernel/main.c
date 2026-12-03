@@ -10,6 +10,7 @@ struct mod { uint32_t start, end, cmd, pad; };
 extern uint32_t _kernel_end;
 extern uint32_t boot_time;
 void net_init(void);
+void audio_init(void);
 
 uint32_t rtc_unix_time(void);
 static void init_main(void){
@@ -168,6 +169,7 @@ void kmain(uint32_t magic, struct mbi *mbi){
     klogf("[sched] round-robin scheduler up\n");
     task_kthread(init_main,"init");
     net_init();
+    audio_init();
 #if CONFIG_USB_EHCI
     if ((magic==0x2BADB002 && (mbi->flags&4) && has_opt((char*)mbi->cmdline,"usb")) || has_opt1(CONFIG_CMDLINE,"usb")) usb_start();
     else klogf("[usb] driver not started (add the kernel option 'usb' - GRUB entry \"USB HID\" - to take USB controllers over from the BIOS)\n");
