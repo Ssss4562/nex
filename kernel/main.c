@@ -108,9 +108,13 @@ void kmain(uint32_t magic, struct mbi *mbi){
         if (mbi->flags&(1u<<9)) pmm_reserve(mbi->loader_name,mbi->loader_name+64);
         if (mbi->flags&(1u<<6)) pmm_reserve(mbi->mmap_addr,mbi->mmap_addr+mbi->mmap_len);
     }
-    uint32_t hsz=top/3; if (hsz>((uint32_t)CONFIG_HEAP_MAX_MB<<20)) hsz=(uint32_t)CONFIG_HEAP_MAX_MB<<20;
+    /* The rootfs is unpacked into the kernel heap, so size the heap from the initrd: it must hold a copy of it plus working room. */
+    uint32_t need = (mend>mstart) ? (mend-mstart)+((mend-mstart)>>4)+(24u<<20) : 0;
+    uint32_t hcap = (uint32_t)CONFIG_HEAP_MAX_MB<<20; if (hcap<need) hcap=need;
+    uint32_t hsz=top/3; if (hsz<need) hsz=need; if (hsz>hcap) hsz=hcap;
+    if (hsz>top-(top>>2)) { hsz=top-(top>>2); klogf("[mem] WARNING: %u MB RAM is too little for this initrd (%u KB): the heap is capped at %u MB, expect out-of-memory errors\n",top>>20,(mend-mstart)>>10,hsz>>20); }
     uint32_t hb=pmm_alloc_range(hsz/PAGE_SIZE);
-    if (!hb) { hsz=8u<<20; hb=pmm_alloc_range(hsz/PAGE_SIZE); }
+    if (!hb) { klogf("[mem] ERROR: cannot allocate a %u MB kernel heap (%u MB RAM, initrd %u KB): this image needs about 256 MB RAM; falling back to 8 MB\n",hsz>>20,top>>20,(mend-mstart)>>10); hsz=8u<<20; hb=pmm_alloc_range(hsz/PAGE_SIZE); }
     heap_init(hb,hsz);
     int nofb=has_opt1(CONFIG_CMDLINE,"nofb") || (magic==0x2BADB002 && (mbi->flags&4) && has_opt((char*)mbi->cmdline,"nofb"));
     uint32_t fbbar=0; pci_find(3,0,&fbbar); fbbar&=~0xFu;

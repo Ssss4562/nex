@@ -8,6 +8,7 @@
 - RAM above 1 GB is now usable for user pages (up to what the loader reports, ~3 GB without PAE) through a `kmap` window
 
 ### Fixed
+- Kernel heap is now sized from the initrd (it holds a copy of the rootfs): boots with >= ~256 MB RAM, prints a clear error when RAM is too small; CI smoke test now runs QEMU with 512 MB
 - tcc: default link base is now Nex user space (0x40000000) and static, so plain `tcc a.c -o a.out` produces a runnable binary
 - X apps: added X locale data (`/usr/share/X11/locale`, `XLOCALEDIR`) and real Adobe 75dpi / misc iso8859-1 fonts; xmore, xclipboard and others no longer die with "no fontset found"
 - Kernel heap limit raised 64 -> 192 MB: the in-RAM rootfs (now ~65 MB) no longer exhausts the heap at boot
