@@ -28,6 +28,6 @@
 ! tip messages
 *quit.tip:  Quit application
 
-*international:		True
+*international:		False
 
 ! EOF.

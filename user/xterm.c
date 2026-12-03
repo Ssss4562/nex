@@ -134,7 +134,7 @@ int main(int argc,char **argv){
         ioctl(s,0x540E,0);                                      /* TIOCSCTTY */
         dup2(s,0); dup2(s,1); dup2(s,2); for (int i=3;i<32;i++) close(i);
         char *a[]={"/bin/sh","-i",NULL};
-        char *e[]={"TERM=linux","HOME=/root","USER=root","PATH=/usr/bin:/bin:/usr/sbin:/sbin","SHELL=/bin/sh","COLUMNS=80","LINES=28","DISPLAY=:0","XDG_RUNTIME_DIR=/tmp","XTERM_VERSION=XTerm(388)","XFILESEARCHPATH=/usr/share/X11/app-defaults/%N%C:/usr/share/X11/app-defaults/%N",NULL};
+        char *e[]={"TERM=linux","HOME=/root","USER=root","PATH=/usr/bin:/bin:/usr/sbin:/sbin","SHELL=/bin/sh","COLUMNS=80","LINES=28","DISPLAY=:0","XDG_RUNTIME_DIR=/tmp","XTERM_VERSION=XTerm(388)","XLOCALEDIR=/usr/share/X11/locale","XFILESEARCHPATH=/usr/share/X11/app-defaults/%N%C:/usr/share/X11/app-defaults/%N",NULL};
         execve_env("/bin/sh",a,e); exit(1);
     }
     to_sh=m; from_sh=m;

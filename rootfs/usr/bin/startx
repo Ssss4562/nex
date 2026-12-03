@@ -2,11 +2,12 @@
 # Start the real X.Org server (Xfbdev on /dev/fb0), the JWM window manager and a first terminal.
 # usage: startx [client ...]   (with arguments: run that client instead of the default terminal)
 export DISPLAY=:0
+export XLOCALEDIR=/usr/share/X11/locale
 export XFILESEARCHPATH='/usr/share/X11/app-defaults/%N%C:/usr/share/X11/app-defaults/%N'
 [ -x /usr/bin/Xfbdev ] || { echo "startx: /usr/bin/Xfbdev missing"; exit 1; }
 mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix
 rm -f /tmp/.X0-lock /tmp/.X11-unix/X0
-FP=/usr/share/fonts/X11/misc; [ -f $FP/fonts.dir ] && FPOPT="-fp $FP,built-ins" || FPOPT=
+FP=/usr/share/fonts/X11/misc; for d in 75dpi misc-l1; do [ -f /usr/share/fonts/X11/$d/fonts.dir ] && FP="$FP,/usr/share/fonts/X11/$d"; done; [ -f /usr/share/fonts/X11/misc/fonts.dir ] && FPOPT="-fp $FP,built-ins" || FPOPT=
 /usr/bin/Xfbdev :0 -keybd nex -mouse nex -nolisten tcp -ac -nolock $FPOPT >/tmp/Xfbdev.log 2>&1 &
 XPID=$!
 i=0; while [ ! -S /tmp/.X11-unix/X0 ] && [ $i -lt 40 ]; do sleep 1; i=$((i+1)); kill -0 $XPID 2>/dev/null || { echo "startx: X server died:"; cat /tmp/Xfbdev.log; exit 1; }; done

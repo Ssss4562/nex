@@ -8,6 +8,9 @@
 - RAM above 1 GB is now usable for user pages (up to what the loader reports, ~3 GB without PAE) through a `kmap` window
 
 ### Fixed
+- tcc: default link base is now Nex user space (0x40000000) and static, so plain `tcc a.c -o a.out` produces a runnable binary
+- X apps: added X locale data (`/usr/share/X11/locale`, `XLOCALEDIR`) and real Adobe 75dpi / misc iso8859-1 fonts; xmore, xclipboard and others no longer die with "no fontset found"
+- Kernel heap limit raised 64 -> 192 MB: the in-RAM rootfs (now ~65 MB) no longer exhausts the heap at boot
 - USB/EHCI: the qTD `token` was not `volatile`, so on real controllers the completion wait loop never saw the finished transfer (timeout in `GET_DESCRIPTOR`); data toggle is kept on HID poll errors
 - xterm: shell had no `DISPLAY`; text was drawn with a 6 px font in 8 px cells (ghost cursors); answers `-version` so fastfetch no longer opens a second window
 - `xfill_rect` in `xlib.h` used the `FillPoly` opcode instead of `PolyFillRectangle`

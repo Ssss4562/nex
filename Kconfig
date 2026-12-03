@@ -59,7 +59,7 @@ config KSTACK_SIZE
 config HEAP_MAX_MB
 	int "Maximum kernel heap (MB)"
 	range 8 512
-	default 64
+	default 192
 
 config HEAP_DEBUG
 	bool "Periodic kernel heap consistency check"
