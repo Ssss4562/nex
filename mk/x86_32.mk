@@ -104,6 +104,9 @@ ifeq ($(CONFIG_PKG_PYTHON),y)
 PKG_DEPS+=third_party/python/usr/bin/python3.12
 PKG_CMDS+=cp -a third_party/python/usr/. build/rootfs/usr/;
 endif
+ifeq ($(CONFIG_PKG_OKSH),y)
+$(eval $(call PKG_ADD,third_party/oksh/oksh,usr/bin/oksh))
+endif
 ifeq ($(CONFIG_PKG_TCC),y)
 PKG_DEPS+=third_party/tcc/usr/bin/tcc third_party/tcc/usr/lib/libc.a
 PKG_CMDS+=cp -a third_party/tcc/usr/. build/rootfs/usr/;

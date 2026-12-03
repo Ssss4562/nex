@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- **oksh** (OpenBSD ksh, portable port) as `/usr/bin/oksh`
 - **tcc** C compiler in the image (`cc`/`tcc`/`gcc` wrapper, musl headers and libs); the ELF loader now supplies `AT_PHDR` when a linker does not map the program headers
 - **Python 3.12** (static musl, precompiled stdlib, no ssl/sqlite/ctypes) and 16 more **x11-apps** (xcalc, xlogo, oclock, ico, xgc, xmag, bitmap, xman, ...) plus the real **xclock**; build scripts in `tools/xorg/`
 - RAM above 1 GB is now usable for user pages (up to what the loader reports, ~3 GB without PAE) through a `kmap` window

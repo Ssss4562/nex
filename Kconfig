@@ -210,6 +210,10 @@ config PKG_XAPPS
 	default y
 	depends on PKG_XORG
 
+config PKG_OKSH
+	bool "oksh (OpenBSD ksh, portable port)"
+	default y
+
 config PKG_DEBUG_TOOLS
 	bool "debug helpers (udptest, gaitest)"
 	default n
