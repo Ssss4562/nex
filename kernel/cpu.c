@@ -105,7 +105,7 @@ void isr_handler(struct regs *r){
 /* ---------- PIT ---------- */
 volatile uint32_t ticks;
 static void pit_irq(struct regs *r){
-    ticks++; if(current) current->cpu_ticks++;
+    ticks++; if(current) current->cpu_ticks++; acpi_tick();
     if (lapic_mode){                                  /* legacy IRQs are not reaching us: poll the PS/2 controller every tick */
         if (irq_handlers[1]) irq_handlers[1](r);
         if (irq_handlers[12]) irq_handlers[12](r);

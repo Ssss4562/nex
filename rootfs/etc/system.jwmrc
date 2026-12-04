@@ -8,17 +8,15 @@
     <Program label="Text editor (xedit)">/bin/xedit</Program>
     <Menu label="X11 apps" height="0">
       <Program label="Calculator (xcalc)">xcalc</Program>
-      <Program label="Bitmap editor">bitmap</Program>
+      <Program label="Bitmap editor">bitmap -size 32x32 /root/untitled.xbm</Program>
       <Program label="Magnifier (xmag)">xmag</Program>
-      <Program label="Manual browser (xman)">xman</Program>
       <Program label="Clipboard">xclipboard</Program>
-      <Program label="Pager (xmore)">xmore</Program>
+      <Program label="Text viewer (xmore)">xmore /usr/share/doc/nex/README.txt</Program>
       <Program label="Round clock (oclock)">oclock</Program>
       <Program label="Mail notifier (xbiff)">xbiff</Program>
       <Program label="X logo">xlogo</Program>
-      <Program label="Graphics demo (ico)">ico</Program>
+      <Program label="Graphics demo (ico)">ico -faces</Program>
       <Program label="Graphics contexts (xgc)">xgc</Program>
-      <Program label="Troff viewer (xditview)">xditview</Program>
       <Program label="Console (xconsole)">xconsole</Program>
     </Menu>
     <Separator/>

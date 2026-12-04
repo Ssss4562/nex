@@ -11,6 +11,7 @@ extern uint32_t _kernel_end;
 extern uint32_t boot_time;
 void net_init(void);
 void audio_init(void);
+void klogdev_init(void);
 
 uint32_t rtc_unix_time(void);
 static void init_main(void){
@@ -169,6 +170,8 @@ void kmain(uint32_t magic, struct mbi *mbi){
     klogf("[sched] round-robin scheduler up\n");
     task_kthread(init_main,"init");
     net_init();
+    acpi_init();
+    klogdev_init();
     audio_init();
 #if CONFIG_USB_EHCI
     if ((magic==0x2BADB002 && (mbi->flags&4) && has_opt((char*)mbi->cmdline,"usb")) || has_opt1(CONFIG_CMDLINE,"usb")) usb_start();

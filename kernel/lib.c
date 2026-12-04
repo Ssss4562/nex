@@ -77,9 +77,16 @@ int ksnprintf(char *buf, size_t n, const char *fmt, ...){
 
 #define KLOG_SIZE 16384
 static char klog[KLOG_SIZE]; static uint32_t klog_head, klog_len;
+uint32_t klog_total;
 void klog_put(char c){
+    klog_total++;
     klog[(klog_head+klog_len)%KLOG_SIZE]=c;
     if (klog_len<KLOG_SIZE) klog_len++; else klog_head=(klog_head+1)%KLOG_SIZE;
+}
+int klog_tail(uint32_t *pos, char *buf, int max){      /* bytes logged since *pos (advances it); lost data is skipped */
+    uint32_t oldest=klog_total-klog_len; if (*pos<oldest) *pos=oldest;
+    int n=0; while (n<max && *pos<klog_total){ buf[n++]=klog[(klog_head+(*pos-oldest))%KLOG_SIZE]; (*pos)++; }
+    return n;
 }
 int klog_read(char *buf, int max){
     int n = klog_len<(uint32_t)max ? (int)klog_len : max;

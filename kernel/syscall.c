@@ -385,7 +385,7 @@ void syscall_dispatch(struct regs *r){
     case 183: { if(!uptr_ok((void*)a,b)){ret=-EFAULT;break;} int r2=vfs_getcwd(current->cwd,(char*)a,(int)b); ret=r2?r2:(int)strlen((char*)a)+1; break; }
     case 21: { if(!ustr_ok((char*)b)){ret=-EFAULT;break;} const char *ty=(c&&ustr_ok((char*)c))?(char*)c:""; ret=do_mount(a&&ustr_ok((char*)a)?(char*)a:"",(char*)b,ty); break; }
     case 52: ret=0; break;
-    case 88: { if (b==0x28121969u || b==672274793u){ if(c==0x01234567u) outb(0x64,0xFE); else if(c==0x4321FEDCu||c==0xCDEF0123u){ outw(0x604,0x2000); outw(0xB004,0x2000); outw(0x4004,0x3400); } ret=0; } else ret=-EINVAL; break; }
+    case 88: { if (b==0x28121969u || b==672274793u){ if(c==0x01234567u) acpi_reboot(); else if(c==0x4321FEDCu||c==0xCDEF0123u) acpi_poweroff(); ret=0; } else ret=-EINVAL; break; }
     case 242: { /* sched_getaffinity: one CPU */ if (b>=4 && uptr_ok((void*)c,4)){ *(uint32_t*)c=1; ret=4; } else ret=-EINVAL; break; }
     case 103: { if(a==3||a==4||a==2){ if(!uptr_ok((void*)b,c)){ret=-EFAULT;break;} ret=klog_read((char*)b,(int)c); } else ret=0; break; }
     case 355: { if(!uptr_ok((void*)a,b)){ret=-EFAULT;break;} uint8_t *o=(uint8_t*)a; static uint32_t s=2463534242u;

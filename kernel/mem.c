@@ -39,6 +39,15 @@ static void *kmap(uint32_t pa, int slot){
     asm volatile("invlpg (%0)"::"r"(va):"memory");
     return (void*)va;
 }
+/* read n bytes of ANY physical memory below 4 GB (ACPI tables etc. may sit above the identity-mapped first gigabyte) */
+void phys_read(uint32_t pa, void *dst, uint32_t n){
+    uint8_t *d=dst;
+    while (n){
+        uint32_t off=pa&0xFFF, c=PAGE_SIZE-off; if (c>n) c=n;
+        uint32_t f=irq_save(); memcpy(d,(uint8_t*)kmap(pa&~0xFFFu,2)+off,c); irq_restore(f);
+        d+=c; pa+=c; n-=c;
+    }
+}
 /* page for USER DATA: prefers RAM above 1 GB (keeps the low gigabyte free for the kernel), falls back to low RAM. Zeroed. */
 uint32_t pmm_alloc_user(void){
     if (npages>LOWPAGES){

@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- **ACPI** (`kernel/acpi.c`): RSDP/RSDT/XSDT/FADT/MADT parsing, real S5 power off (SLP_TYP from the DSDT `_S5_`), reboot via the ACPI reset register (keyboard controller / triple fault fallbacks), fixed power button; no AML interpreter (no battery/thermal info yet)
+- **AC'97** audio backend (Intel ICH and compatibles, e.g. Realtek ALC AC'97 codecs); the HDA driver now logs the codec vendor (Realtek, Conexant, IDT, ...)
+- `/dev/xconsole` and `/dev/kmsg`: live tail of the kernel log (xconsole works)
 - **Audio**: Intel HD Audio driver (`kernel/audio.c`, polling) with an OSS-style `/dev/dsp` (S16LE/U8, mono/stereo, any sample rate, native 48 kHz stereo); verified in QEMU (`-device intel-hda -device hda-duplex`)
 - **oksh** (OpenBSD ksh, portable port) as `/usr/bin/oksh`
 - **tcc** C compiler in the image (`cc`/`tcc`/`gcc` wrapper, musl headers and libs); the ELF loader now supplies `AT_PHDR` when a linker does not map the program headers
@@ -10,6 +13,7 @@
 - RAM above 1 GB is now usable for user pages (up to what the loader reports, ~3 GB without PAE) through a `kmap` window
 
 ### Fixed
+- JWM X11 menu: entries that need arguments (bitmap, xmore) now get them; ico starts in `-faces` mode; xman/xditview removed (no man pages / nroff / sample files)
 - Kernel heap is now sized from the initrd (it holds a copy of the rootfs): boots with >= ~256 MB RAM, prints a clear error when RAM is too small; CI smoke test now runs QEMU with 512 MB
 - tcc: default link base is now Nex user space (0x40000000) and static, so plain `tcc a.c -o a.out` produces a runnable binary
 - X apps: added X locale data (`/usr/share/X11/locale`, `XLOCALEDIR`) and real Adobe 75dpi / misc iso8859-1 fonts; xmore, xclipboard and others no longer die with "no fontset found"

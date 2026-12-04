@@ -100,7 +100,7 @@ static int codec_setup(void){
     sub=gp(afg,0x04); wstart=(sub>>16)&0xFF; wend=wstart+(int)(sub&0xFF); if (wend>256) wend=256;
     afg_oac=gp(afg,0x12); afg_iac=gp(afg,0x0D);
     for (int n=wstart;n<wend;n++){ W[n].cap=gp(n,0x09); W[n].type=(W[n].cap>>20)&0xF; if (W[n].cap&(1u<<8)) read_conn(n); else W[n].nconn=0; }
-    klogf("[audio]   codec %d: AFG nid %d, widgets %d..%d\n",cad,afg,wstart,wend-1);
+    { uint32_t vid=gp(0,0); klogf("[audio]   codec %d: vendor %08x%s, AFG nid %d, widgets %d..%d\n",cad,vid,(vid>>16)==0x10ec?" (Realtek)":(vid>>16)==0x1af4?" (QEMU)":(vid>>16)==0x14f1?" (Conexant)":(vid>>16)==0x11d4?" (Analog Devices)":(vid>>16)==0x111d?" (IDT/Tempo)":(vid>>16)==0x8086?" (Intel)":"",afg,wstart,wend-1); }
     for (int n=wstart;n<wend;n++){
         char b[200]; ksnprintf(b,sizeof b,"[audio]   nid %d type %d cap %08x conn:",n,W[n].type,W[n].cap);
         for (int k=0;k<W[n].nconn;k++){ int l=strlen(b); ksnprintf(b+l,sizeof b-l," %d",W[n].conn[k]); }
@@ -132,32 +132,43 @@ static int codec_setup(void){
     return npins ? 0 : -1;
 }
 
-/* ---------------- output stream ---------------- */
+/* ---------------- shared output ring ---------------- */
 #define RING 65536u
 static uint32_t sbase;                            /* output stream descriptor register offset */
 static uint8_t *ring; static uint32_t *bdl;
-static int hda_ok, running;
+static int snd_ok, running;
 static uint32_t wpos, played, cleared, last_l;
+static void snd_alloc_ring(void){ if (!ring){ ring=(uint8_t*)pmm_alloc_range(RING/4096); memset(ring,0,RING); } }
 static uint32_t in_rate=48000, in_ch=2, in_fmt=0x10, acc;
 
-static void stream_stop(void){ if (hda_ok) R8(sbase)&=(uint8_t)~2; running=0; }
-static void stream_start(void){
-    if (running) return;
+/* backend hooks: the HDA and AC'97 drivers only program the DMA engine; everything else is shared */
+static void (*be_start)(void), (*be_stop)(void);
+static uint32_t (*be_pos)(void);                                   /* current DMA position inside the ring, in bytes */
+
+static void hda_stream_start(void){
     R8(sbase)=1; for (int i=0;i<1000 && !(R8(sbase)&1);i++) udelay(10);
     R8(sbase)=0; for (int i=0;i<1000 &&  (R8(sbase)&1);i++) udelay(10);
-    memset(ring,0,RING);
     R8(sbase+2)=(uint8_t)(1<<4);                                  /* stream tag 1 */
     R16(sbase+0x12)=0x0011;                                       /* 48 kHz, 16 bit, 2 channels */
     R32(sbase+0x08)=RING; R16(sbase+0x0C)=3;                      /* cyclic buffer length, last valid BDL index */
     R32(sbase+0x18)=(uint32_t)bdl; R32(sbase+0x1C)=0;
-    wpos=2048; played=0; cleared=0; last_l=0; acc=0;
-    R8(sbase)=2; running=1;                                        /* RUN */
+    R8(sbase)=2;                                                   /* RUN */
 }
-static void sync_played(void){ uint32_t l=R32(sbase+4)&(RING-1); played+=(l-last_l)&(RING-1); last_l=l;
+static void hda_stream_stop(void){ R8(sbase)&=(uint8_t)~2; }
+static uint32_t hda_pos(void){ return R32(sbase+4)&(RING-1); }
+
+static void stream_stop(void){ if (snd_ok && be_stop) be_stop(); running=0; }
+static void stream_start(void){
+    if (running) return;
+    memset(ring,0,RING);
+    wpos=2048; played=0; cleared=0; last_l=0; acc=0;
+    be_start(); running=1;
+}
+static void sync_played(void){ uint32_t l=be_pos()&(RING-1); played+=(l-last_l)&(RING-1); last_l=l;
     while (cleared!=played){ ring[cleared&(RING-1)]=0; cleared++; } }          /* silence everything already played */
 
 static int dsp_write(struct file *f, const void *buf, size_t n){
-    (void)f; if (!hda_ok) return -ENODEV;
+    (void)f; if (!snd_ok) return -ENODEV;
     if (!uptr_ok(buf,(uint32_t)n)) return -EFAULT;
     stream_start();
     uint32_t bps=(in_fmt==0x08?1:2)*in_ch;                        /* bytes per input frame */
@@ -189,7 +200,7 @@ static int dsp_write(struct file *f, const void *buf, size_t n){
     return (int)n;
 }
 static void dsp_close(struct file *f){
-    (void)f; if (!hda_ok || !running) return;
+    (void)f; if (!snd_ok || !running) return;
     for (int i=0;i<600;i++){ sync_played(); if ((int32_t)(wpos-played)<=0) break; msleep(5); }     /* drain */
     stream_stop();
 }
@@ -238,25 +249,65 @@ static int hda_init(struct pcidev *p){
     int found=0;
     for (cad=0;cad<15;cad++){ if (!(st&(1u<<cad))) continue; if (codec_setup()==0){ found=1; break; } }
     if (!found){ klogf("[audio]   no usable analog output found\n"); return -1; }
-    uint8_t *rg=(uint8_t*)pmm_alloc_range(RING/4096); ring=rg; memset(ring,0,RING);
+    snd_alloc_ring();
     bdl=(uint32_t*)pmm_alloc_range(1); memset(bdl,0,4096);
     for (int i=0;i<4;i++){ bdl[i*4]=(uint32_t)ring+(uint32_t)i*(RING/4); bdl[i*4+1]=0; bdl[i*4+2]=RING/4; bdl[i*4+3]=0; }
     sbase=0x80+(uint32_t)iss*0x20;
     for (int i=0;i<ndac;i++){ vb16(dacs[i],0x2,0x0011); vb(dacs[i],0x706,0x10); }        /* converter format + stream 1, channel 0 */
-    hda_ok=1;
+    be_start=hda_stream_start; be_stop=hda_stream_stop; be_pos=hda_pos;
+    snd_ok=1;
+    return 0;
+}
+
+/* ---------------- AC'97 (Intel ICH family and compatibles; codecs such as Realtek ALC650 use the standard registers) ---------------- */
+static uint16_t nam, nabm;
+static uint32_t *ac_bdl;
+#define PO 0x10                                                   /* PCM-out bus master register block inside NABM */
+static void ac_start(void){
+    outb(nabm+PO+0x0B,0x02); for (int i=0;i<1000 && (inb(nabm+PO+0x0B)&2);i++) udelay(10);     /* reset the PCM-out engine */
+    outl(nabm+PO+0x00,(uint32_t)ac_bdl);
+    outb(nabm+PO+0x05,31);                                        /* LVI: all 32 descriptors valid */
+    outw(nabm+PO+0x06,0x1C);                                      /* clear status */
+    outb(nabm+PO+0x0B,0x01);                                      /* run */
+}
+static void ac_stop(void){ outb(nabm+PO+0x0B,0x00); }
+static uint32_t ac_pos(void){
+    uint8_t civ=inb(nabm+PO+0x04);
+    outb(nabm+PO+0x05,(uint8_t)((civ-1)&31));                     /* keep the ring running: everything except the buffer just played stays valid */
+    uint32_t picb=inw(nabm+PO+0x08); if (picb>2048) picb=2048;
+    return ((uint32_t)(civ&15)*4096u + (4096u-picb*2u)) & (RING-1);
+}
+static int ac97_init(struct pcidev *p){
+    if (!(p->bar[0]&1) || !(p->bar[1]&1)) return -1;
+    nam=(uint16_t)(p->bar[0]&~3u); nabm=(uint16_t)(p->bar[1]&~3u);
+    uint32_t c=pci_read(p->bus,p->dev,p->fn,4); pci_write(p->bus,p->dev,p->fn,4,c|5);          /* I/O space + bus master */
+    outl(nabm+0x2C,0x02);                                         /* GLOB_CNT: release AC-link cold reset */
+    int ready=0; for (int i=0;i<1000;i++){ if (inl(nabm+0x30)&0x100){ ready=1; break; } udelay(1000); }
+    if (!ready){ klogf("[audio] AC'97 %04x:%04x: primary codec not ready\n",p->vid,p->did); return -1; }
+    outw(nam+0x00,0); for (int i=0;i<500;i++){ if ((inw(nam+0x26)&0xF)==0xF) break; udelay(1000); }       /* codec reset, wait for ADC/DAC/ANL/REF */
+    uint16_t id1=inw(nam+0x7C), id2=inw(nam+0x7E);
+    char v[5]={(char)(id1>>8),(char)id1,(char)(id2>>8),0,0}; for (int i=0;i<3;i++) if (v[i]<32||v[i]>126) v[i]='?';
+    klogf("[audio] AC'97 %04x:%04x at %02x:%02x.%d NAM %04x NABM %04x: codec %04x%04x (%s%s)\n",p->vid,p->did,p->bus,p->dev,p->fn,nam,nabm,id1,id2,v,
+          (id1==0x414C && (id2>>8)==0x43)?", Realtek ALC":"");
+    outw(nam+0x02,0x0000); outw(nam+0x04,0x0000); outw(nam+0x06,0x0000); outw(nam+0x18,0x0808);   /* master, headphone, mono unmuted at 0 dB; PCM out */
+    snd_alloc_ring();
+    ac_bdl=(uint32_t*)pmm_alloc_range(1); memset(ac_bdl,0,4096);
+    for (int i=0;i<32;i++){ ac_bdl[i*2]=(uint32_t)ring+(uint32_t)(i&15)*4096u; ac_bdl[i*2+1]=2048; }  /* 32 entries of 2048 samples over a 64 KB ring */
+    be_start=ac_start; be_stop=ac_stop; be_pos=ac_pos; snd_ok=1;
     return 0;
 }
 
 void audio_init(void){
-    for (int i=0;i<pci_ndevs;i++){
-        struct pcidev *p=&pci_devs[i];
-        if ((p->cls>>8)==0x040300 && p->hdr==0){
-            if (hda_init(p)==0){
-                vfs_mkdev("/dev/dsp",&dsp_ops,NULL); vfs_mkdev("/dev/audio",&dsp_ops,NULL);
-                klogf("[audio] /dev/dsp ready (S16LE/U8, mono/stereo, any rate; native 48 kHz stereo)\n");
-                return;
-            }
+    for (int pass=0;pass<2 && !snd_ok;pass++){
+        for (int i=0;i<pci_ndevs && !snd_ok;i++){
+            struct pcidev *p=&pci_devs[i];
+            if (p->hdr!=0) continue;
+            if (pass==0 && (p->cls>>8)==0x040300) hda_init(p);
+            if (pass==1 && (p->cls>>8)==0x040100) ac97_init(p);
         }
     }
-    klogf("[audio] no supported audio controller\n");
+    if (snd_ok){
+        vfs_mkdev("/dev/dsp",&dsp_ops,NULL); vfs_mkdev("/dev/audio",&dsp_ops,NULL);
+        klogf("[audio] /dev/dsp ready (S16LE/U8, mono/stereo, any rate; native 48 kHz stereo)\n");
+    } else klogf("[audio] no supported audio controller\n");
 }
