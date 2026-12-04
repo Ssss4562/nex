@@ -214,6 +214,14 @@ config PKG_OKSH
 	bool "oksh (OpenBSD ksh, portable port)"
 	default y
 
+config PKG_MPG123
+	bool "mpg123 MP3 player (OSS /dev/dsp output)"
+	default y
+
+config PKG_CXXDEMO
+	bool "cxx-demo (C++17 test program: libc++, exceptions, STL, threads)"
+	default y
+
 config PKG_DEBUG_TOOLS
 	bool "debug helpers (udptest, gaitest)"
 	default n

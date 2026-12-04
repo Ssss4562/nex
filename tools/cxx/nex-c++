@@ -1,0 +1,12 @@
+#!/bin/sh
+# Cross C++ compiler for Nex (run on the host).  Usage: nex-c++ [clang++ options] file.cpp ... -o prog
+# Produces a static i386 musl executable linked at 0x40000000 with LLVM libc++ (exceptions, STL, iostream, threads).
+R=${NEX_CXX_ROOT:-$HOME/nex-cxx-sdk}; M=${NEX_MUSL:-/opt/musl32}; D=$(dirname "$0")
+G=$(dirname "$(gcc -m32 -print-libgcc-file-name)"); RES=$(clang -print-resource-dir)
+CF="--target=i386-unknown-linux-musl -m32 -march=i586 -mno-sse -mno-mmx -fno-pie -fno-stack-protector"
+INC="-nostdinc++ -nostdinc -isystem $R/include/c++/v1 -isystem $RES/include -isystem $M/include -idirafter $M/kinc"
+for a in "$@"; do case "$a" in -c|-S|-E) exec clang++ $CF $INC -std=c++17 "$@";; esac; done
+clang -c $CF "$D/dso.c" -o /tmp/nex-dso.$$.o || exit 1
+clang++ $CF $INC -std=c++17 -fuse-ld=bfd -static -nostdlib -Wl,--eh-frame-hdr -Wl,-Ttext-segment=0x40000000 -Wl,-z,norelro \
+  $M/lib/crt1.o $M/lib/crti.o "$@" /tmp/nex-dso.$$.o -L$R/lib -L$M/lib -L$G -Wl,--start-group -lc++ -lc++abi -lunwind -lc -lgcc -Wl,--end-group $M/lib/crtn.o
+rc=$?; rm -f /tmp/nex-dso.$$.o; exit $rc
