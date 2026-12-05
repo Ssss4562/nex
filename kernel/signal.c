@@ -18,7 +18,7 @@ static void wake_task(struct task *t){
 void send_sig(struct task *t, int sig){
     if (sig<=0 || sig>32 || t->state==T_ZOMBIE) return;
     if (sig==9){ t->killed=1; t->kill_sig=9; wake_task(t); return; }
-    struct sigact *a=&t->sa[sig];
+    struct sigact *a=&t->g->sa[sig];
     if (a->handler==SIG_IGN) return;
     if (a->handler==0){
         if (default_ignored(sig)) return;
@@ -31,23 +31,38 @@ struct task *task_find(int pid){
     for (int i=0;i<NTASK;i++) if (tasks[i] && tasks[i]->pid==pid && tasks[i]->state!=T_UNUSED) return tasks[i];
     return NULL;
 }
+/* process-directed signal: deliver to one thread of the group that does not block it (the leader if possible) */
+static void send_sig_proc(struct task *t, int sig){
+    struct task *l=t->g->leader; struct task *pick=l;
+    if (sig>0 && sig<=32 && l->g->nthr>1 && (l->sigmask&(1u<<sig)) && sig!=9)
+        for (int i=1;i<NTASK;i++){ struct task *x=tasks[i]; if (x && x->g==l->g && x->state!=T_ZOMBIE && !(x->sigmask&(1u<<sig))){ pick=x; break; } }
+    send_sig(pick,sig);
+}
 void kill_pgrp(int pgrp, int sig){
-    for (int i=1;i<NTASK;i++) if (tasks[i] && tasks[i]->pgid==pgrp && tasks[i]->state!=T_ZOMBIE) send_sig(tasks[i],sig);
+    for (int i=1;i<NTASK;i++) if (tasks[i] && tasks[i]->pid==tasks[i]->tgid && tasks[i]->pgid==pgrp && tasks[i]->state!=T_ZOMBIE) send_sig_proc(tasks[i],sig);
 }
 int do_kill_sig(int pid, int sig){
     if (sig<0||sig>32) return -EINVAL;
     int found=0;
     if (pid>0){
-        struct task *t=task_find(pid); if(!t||t->state==T_ZOMBIE) return -ESRCH;
-        if (pid==1 && sig!=0 && sig!=17) { /* init is protected from fatal signals */ if (t->sa[sig].handler==0) return 0; }
-        if (sig) send_sig(t,sig); return 0;
+        struct task *t=task_leader(pid); if(!t||t->g->nthr==0) return -ESRCH;
+        if (pid==1 && sig!=0 && sig!=17) { /* init is protected from fatal signals */ if (t->g->sa[sig].handler==0) return 0; }
+        if (sig) send_sig_proc(t,sig); return 0;
     }
     for (int i=1;i<NTASK;i++){
-        struct task *t=tasks[i]; if(!t||t->state==T_ZOMBIE||t->pid==1||t->pd==kernel_pd) continue;
-        int match = (pid==0) ? (t->pgid==current->pgid) : (pid==-1) ? (t!=current) : (t->pgid==-pid);
-        if (match){ found=1; if (sig) send_sig(t,sig); }
+        struct task *t=tasks[i]; if(!t||t->pid!=t->tgid||t->state==T_ZOMBIE||t->pid==1||t->pd==kernel_pd) continue;
+        int match = (pid==0) ? (t->pgid==current->pgid) : (pid==-1) ? (t->g!=current->g) : (t->pgid==-pid);
+        if (match){ found=1; if (sig) send_sig_proc(t,sig); }
     }
     return found?0:-ESRCH;
+}
+/* tkill / tgkill: signal one specific thread (tgid 0 = do not check the thread group) */
+int do_tgkill(int tgid, int tid, int sig){
+    if (sig<0||sig>32 || tid<=0) return -EINVAL;
+    struct task *t=task_find(tid); if(!t||t->state==T_ZOMBIE) return -ESRCH;
+    if (tgid>0 && t->tgid!=tgid) return -ESRCH;
+    if (sig) send_sig(t,sig);
+    return 0;
 }
 
 void signal_deliver(struct regs *r){
@@ -56,7 +71,7 @@ void signal_deliver(struct regs *r){
     if (!pend) return;
     int sig=1; while (!(pend&(1u<<sig))) sig++;
     t->sigpend&=~(1u<<sig);
-    struct sigact *a=&t->sa[sig];
+    struct sigact *a=&t->g->sa[sig];
     if (a->handler==0 || a->handler==SIG_IGN || !(a->flags&0x04000000)) return;
     uint32_t sp=(r->useresp-sizeof(struct sigframe))&~15u; sp-=4;
     if (!uptr_ok((void*)sp,sizeof(struct sigframe)+4)){ do_exit_sig(11); }

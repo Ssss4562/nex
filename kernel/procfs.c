@@ -107,7 +107,7 @@ void proc_init(void){
 }
 int do_mount(const char *src, const char *tgt, const char *type){
     (void)src;
-    struct inode *n=vfs_lookup(tgt,current->cwd); if(!n) return -ENOENT;
+    struct inode *n=vfs_lookup(tgt,current->g->cwd); if(!n) return -ENOENT;
     if (!strcmp(type,"proc")||!strcmp(type,"tmpfs")||!strcmp(type,"sysfs")||!strcmp(type,"devtmpfs")||!strcmp(type,"devpts")||!strcmp(type,"")||!strcmp(type,"cgroup")||!strcmp(type,"cgroup2")||!strcmp(type,"mqueue")) return 0;
     return -ENODEV;
 }

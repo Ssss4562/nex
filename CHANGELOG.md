@@ -3,7 +3,8 @@
 ## Unreleased
 
 ### Added
-- **C++**: LLVM libc++/libc++abi/libunwind built for musl i386 (`tools/cxx/build_libcxx.sh`) and a host-side cross compiler `tools/cxx/nex-c++` (C++17, exceptions, RTTI, STL, iostream); `cxx-demo` in the image. `std::thread` does not work yet: the kernel has no threads (clone/futex)
+- **Threads**: `clone` with `CLONE_VM|CLONE_THREAD` (shared address space, fd table, signal actions, cwd, brk/mmap via `struct grp`), `CLONE_SETTLS`, `set_tid_address`/`CLONE_CHILD_CLEARTID`, `gettid`, `tkill`/`tgkill`, `exit` vs `exit_group`, process-directed signals picked per thread, `execve` in a threaded process; **futex** (`kernel/futex.c`: WAIT/WAKE/REQUEUE/CMP_REQUEUE/WAKE_OP/*_BITSET, 32- and 64-bit timeouts). musl pthreads (mutex, cond, join, detach, cancel, TLS, semaphores) pass `tests/run-qemu.sh`; NTASK raised to 128
+- **C++**: LLVM libc++/libc++abi/libunwind built for musl i386 (`tools/cxx/build_libcxx.sh`) and a host-side cross compiler `tools/cxx/nex-c++` (C++17, exceptions, RTTI, STL, iostream); `cxx-demo` in the image. `std::thread` needs the new thread support (see Threads)
 - **mpg123** MP3 player (plays through `/dev/dsp`), with a 440 Hz test file in `/usr/share/sounds/`
 - **ACPI** (`kernel/acpi.c`): RSDP/RSDT/XSDT/FADT/MADT parsing, real S5 power off (SLP_TYP from the DSDT `_S5_`), reboot via the ACPI reset register (keyboard controller / triple fault fallbacks), fixed power button; no AML interpreter (no battery/thermal info yet)
 - **AC'97** audio backend (Intel ICH and compatibles, e.g. Realtek ALC AC'97 codecs); the HDA driver now logs the codec vendor (Realtek, Conexant, IDT, ...)

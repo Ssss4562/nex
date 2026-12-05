@@ -124,7 +124,7 @@ int sock_pair(struct file **a, struct file **b){
 int sock_is_unix(struct file *f){ return f->ops==&sock_ops; }
 int sock_bind(struct file *f, const char *path){
     struct sock *s=f->priv; if (f->ops!=&sock_ops||s->state) return -EINVAL;
-    struct inode *n=vfs_create(path,current->cwd,T_SOCK,0777); if(!n) return -EEXIST;
+    struct inode *n=vfs_create(path,current->g->cwd,T_SOCK,0777); if(!n) return -EEXIST;
     n->priv=s; s->ino=n; s->state=1; return 0;
 }
 int sock_listen(struct file *f){
@@ -136,7 +136,7 @@ static struct sock *mk_end(struct conn *c,int side){
 }
 int sock_connect(struct file *f, const char *path){
     struct sock *s=f->priv; if (f->ops!=&sock_ops||s->state) return -EINVAL;
-    struct inode *n=vfs_lookup(path,current->cwd);
+    struct inode *n=vfs_lookup(path,current->g->cwd);
     if (!n||n->type!=T_SOCK||!n->priv) return -ECONNREFUSED;
     struct sock *l=n->priv; if (l->state!=2||l->npend>=8) return -ECONNREFUSED;
     struct conn *c=kzalloc(sizeof *c); if(!c) return -ENOMEM;

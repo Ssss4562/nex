@@ -12,7 +12,7 @@ int net_sockopt(struct file *f, int set, int level, int opt, uint32_t val, uint3
 int net_is_net(struct file *f);
 int net_shutdown(struct file *f, int how);
 
-static struct file *getf(int fd){ return (fd>=0 && fd<NOFILE) ? current->fds[fd] : NULL; }
+static struct file *getf(int fd){ return (fd>=0 && fd<NOFILE) ? current->g->fds[fd] : NULL; }
 static int ustr(const char *s){ for(int i=0;i<108;i++){ if(!uptr_ok(s+i,1)) return 0; if(!s[i]) return 1; } return 0; }
 static int upath(uint32_t addr, int len, char *out){
     if (len<3 || !uptr_ok((void*)addr,len)) return -EFAULT;
@@ -22,7 +22,7 @@ static int upath(uint32_t addr, int len, char *out){
 static int install(struct file *f, int flags){
     if (flags&O_NONBLOCK) f->flags|=O_NONBLOCK;
     int fd=fd_alloc(f); if(fd<0){ file_put(f); return fd; }
-    if (flags&0x80000) current->cloexec|=1ull<<fd;
+    if (flags&0x80000) current->g->cloexec|=1ull<<fd;
     return fd;
 }
 

@@ -30,6 +30,7 @@
 #define ENOSPC 28
 #define EPIPE 32
 #define ENOSYS 38
+#define ETIMEDOUT 110
 #define ENOTEMPTY 39
 #define ENXIO 6
 #define E2BIG 7
@@ -266,18 +267,31 @@ void initrd_load(uint32_t start, uint32_t end);
 extern struct file *tty_file_template;
 
 /* sched */
-#define NTASK 64
+#define NTASK 128
 #define NOFILE 64
 #define KSTACK CONFIG_KSTACK_SIZE   /* the TCP send path alone keeps ~6 KB of frame buffers on the stack (see Kconfig) */
 enum { T_UNUSED, T_RUN, T_SLEEP, T_ZOMBIE };
 struct sigact { uint32_t handler, flags, restorer, mask[2]; };
+/* State shared by every thread of one process (CLONE_THREAD). A plain fork() gets a private copy. */
+struct grp {
+    struct file *fds[NOFILE]; uint64_t cloexec; struct inode *cwd;
+    uint32_t umask, brk, brk_start, mmap_top;
+    struct sigact sa[33];
+    int nthr;            /* live threads (tasks not yet finished) */
+    int exiting;         /* exit_group / fatal signal in progress */
+    int gexit;           /* wait()-style status the process ends with */
+    struct task *leader; /* the thread whose pid is the process id */
+};
 struct task {
-    int pid, ppid, state; uint32_t esp; uint8_t *kstack; uint32_t *pd; uint32_t brk;
-    struct file *fds[NOFILE]; uint64_t cloexec; struct inode *cwd; char name[16];
+    int pid, ppid, state; uint32_t esp; uint8_t *kstack; uint32_t *pd;
+    struct grp *g; int tgid;   /* pid = thread id (unique); tgid = process id (== leader's pid) */
+    char name[16];
     int exit_code; void *wchan; uint32_t wake_tick; int killed, kill_sig;
     uint32_t start_tick, cpu_ticks; int pgid, sid, ctty;      /* ctty: 1+index of the controlling pty, 0 = console */
-    uint32_t tls_base, mmap_top, umask, brk_start, alarm_tick, alarm_int;
-    struct sigact sa[33]; uint32_t sigpend, sigmask;
+    uint32_t tls_base, alarm_tick, alarm_int;
+    uint32_t sigpend, sigmask;
+    uint32_t clear_tid;                    /* CLONE_CHILD_CLEARTID / set_tid_address: zeroed + futex-woken at thread exit */
+    uint32_t fut_addr, fut_bits; int fut_woken;   /* futex wait state (fut_addr != 0 while waiting) */
 };
 extern struct task *current;
 extern struct task *tasks[NTASK];
@@ -288,7 +302,13 @@ void sleep_on(void *chan);
 void wakeup(void *chan);
 int task_kthread(void (*fn)(void), const char *name);
 int do_fork(struct regs *r);
-int do_clone(struct regs *r, uint32_t newsp);
+int do_clone(struct regs *r, uint32_t flags, uint32_t newsp, uint32_t ptid, uint32_t tls, uint32_t ctid);
+void do_thread_exit(int code) __attribute__((noreturn));
+int do_futex(uint32_t uaddr, int op, uint32_t val, uint32_t timeout, uint32_t uaddr2, uint32_t val3);
+int futex_wake_addr(uint32_t *pd, uint32_t addr, int count, uint32_t bits);
+int do_futex64(uint32_t uaddr, int op, uint32_t val, uint32_t timeout, uint32_t uaddr2, uint32_t val3, int ts64);
+int do_tgkill(int tgid, int tid, int sig);
+struct task *task_leader(int pid);
 void do_exit(int code) __attribute__((noreturn));
 void do_exit_sig(int sig) __attribute__((noreturn));
 void do_exit_status(int status) __attribute__((noreturn));

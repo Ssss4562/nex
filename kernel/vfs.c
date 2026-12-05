@@ -109,7 +109,7 @@ int vfs_open_at(struct inode *cwd, const char *path, int flags, int mode, struct
     if (n && (flags&O_CREAT) && (flags&0x80)) return -EEXIST;
     if (!n){
         if (!(flags&O_CREAT)) return -ENOENT;
-        n=vfs_create(path,cwd,T_REG,mode&~(current?current->umask:022)&07777);
+        n=vfs_create(path,cwd,T_REG,mode&~(current?current->g->umask:022)&07777);
         if (!n) return -ENOENT;
     }
     if (n->type==T_SOCK) return -ENXIO;
@@ -122,7 +122,7 @@ int vfs_open_at(struct inode *cwd, const char *path, int flags, int mode, struct
     *out=f; return 0;
 }
 int vfs_open(const char *path, int flags, struct file **out){
-    return vfs_open_at(current?current->cwd:NULL,path,flags,0644,out);
+    return vfs_open_at(current?current->g->cwd:NULL,path,flags,0644,out);
 }
 int file_read(struct file *f, void *b, size_t n){
     if (f->ops && f->ops->read) return f->ops->read(f,b,n);
@@ -167,7 +167,7 @@ int file_poll(struct file *f){
     return POLLIN|POLLOUT;
 }
 int vfs_unlink(const char *path){
-    struct inode *n=vfs_lookup_nofollow(path,current?current->cwd:NULL);
+    struct inode *n=vfs_lookup_nofollow(path,current?current->g->cwd:NULL);
     if (!n) return -ENOENT;
     if (n==root || !n->parent) return -EPERM;
     if (n->type==T_DIR && n->child) return -ENOTEMPTY;
@@ -177,7 +177,7 @@ int vfs_unlink(const char *path){
     return 0;
 }
 int vfs_rename(const char *a, const char *b){
-    struct inode *cwd=current?current->cwd:NULL;
+    struct inode *cwd=current?current->g->cwd:NULL;
     struct inode *n=vfs_lookup_nofollow(a,cwd); if(!n||!n->parent) return -ENOENT;
     struct inode *dst=vfs_lookup_nofollow(b,cwd);
     const char *last; int ll; struct inode *np;

@@ -17,9 +17,9 @@ uint32_t rtc_unix_time(void);
 static void init_main(void){
     struct file *f;
     if (vfs_open("/dev/console",O_RDWR,&f)==0){
-        current->fds[0]=f; file_get(f); current->fds[1]=f; file_get(f); current->fds[2]=f;
+        current->g->fds[0]=f; file_get(f); current->g->fds[1]=f; file_get(f); current->g->fds[2]=f;
     }
-    current->cwd=vfs_lookup("/root",NULL);
+    current->g->cwd=vfs_lookup("/root",NULL);
     klogf("[init] kernel init thread running, executing /sbin/init\n");
     static char *argv[]={"/sbin/init",NULL};
     static char *envp[]={"PATH=/bin:/sbin:/usr/bin:/usr/sbin","HOME=/root","TERM=linux","USER=root","SHELL=/bin/sh",NULL};

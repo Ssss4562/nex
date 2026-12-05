@@ -26,7 +26,7 @@ static int ustr_ok(const char *s){
     }
     return 0;
 }
-static struct file *getf(int fd){ return (fd>=0 && fd<NOFILE) ? current->fds[fd] : NULL; }
+static struct file *getf(int fd){ return (fd>=0 && fd<NOFILE) ? current->g->fds[fd] : NULL; }
 
 struct pollfd { int fd; short events, revents; };
 static int do_poll(struct pollfd *fds, int n, int timeout){
@@ -52,7 +52,7 @@ static int do_poll(struct pollfd *fds, int n, int timeout){
 
 /* ---- helpers ---- */
 static struct inode *at_base(int dirfd, const char *path){
-    if (path[0]=='/' || dirfd==-100) return current->cwd;
+    if (path[0]=='/' || dirfd==-100) return current->g->cwd;
     struct file *f=getf(dirfd); if (!f||!f->ino||f->ino->type!=T_DIR) return NULL;
     return f->ino;
 }
@@ -61,7 +61,7 @@ static int open_common(int dirfd, uint32_t upath, int flags, int mode){
     struct inode *base=at_base(dirfd,(char*)upath); if (!base) return -EBADF;
     struct file *f; int r=vfs_open_at(base,(char*)upath,flags,mode,&f); if (r) return r;
     int fd=fd_alloc(f); if (fd<0){ file_put(f); return fd; }
-    if (flags&0x80000) current->cloexec|=1ull<<fd;
+    if (flags&0x80000) current->g->cloexec|=1ull<<fd;
     return fd;
 }
 static int stat_common(int dirfd, uint32_t upath, uint32_t ubuf, int nofollow){
@@ -104,8 +104,8 @@ static int32_t do_mmap(uint32_t addr, uint32_t len, int prot, int flags, int fd,
         va=addr; if ((va&0xFFF)||va<USER_BASE||va+len>USER_TOP) return -EINVAL;
         do_unmap(va,len);
     } else {
-        va=current->mmap_top; if (va+len>USER_FB_BASE) return -ENOMEM;
-        current->mmap_top=va+len;
+        va=current->g->mmap_top; if (va+len>USER_FB_BASE) return -ENOMEM;
+        current->g->mmap_top=va+len;
     }
     if (f && f->ino && f->ino->type==T_DEV && !strcmp(f->ino->name,"fb0")){
         for (uint32_t o=0;o<len && o<fbi.pitch*fbi.height;o+=PAGE_SIZE) vmm_map(current->pd,va+o,fbi.phys+o,PTE_W|PTE_U|PTE_NOFREE|fb_pte_flags);
@@ -121,9 +121,9 @@ static int32_t do_mmap(uint32_t addr, uint32_t len, int prot, int flags, int fd,
 static int32_t do_mremap(uint32_t old, uint32_t oldlen, uint32_t newlen, int flags){
     oldlen=(oldlen+0xFFF)&~0xFFFu; newlen=(newlen+0xFFF)&~0xFFFu;
     if (newlen<=oldlen){ if (newlen<oldlen) do_unmap(old+newlen,oldlen-newlen); return (int32_t)old; }
-    if (old+oldlen==current->mmap_top && old+newlen<=USER_FB_BASE){
+    if (old+oldlen==current->g->mmap_top && old+newlen<=USER_FB_BASE){
         if (vmm_alloc_range(current->pd,old+oldlen,newlen-oldlen)) return -ENOMEM;
-        current->mmap_top=old+newlen; return (int32_t)old;
+        current->g->mmap_top=old+newlen; return (int32_t)old;
     }
     if (!(flags&1)) return -ENOMEM;
     int32_t nv=do_mmap(0,newlen,3,0x22,-1,0); if (nv<0 && nv>-4096) return nv;
@@ -175,37 +175,38 @@ void syscall_dispatch(struct regs *r){
     int ret=-ENOSYS;
     asm volatile("sti");
     switch (n){
-    case 1: case 252: do_exit((int)a);
+    case 1: do_thread_exit((int)a);
+    case 252: do_exit((int)a);
     case 2: ret=do_fork(r); break;
     case 120: { /* clone: musl fork/posix_spawn use flags SIGCHLD [|CLONE_VM|CLONE_VFORK] */
-        ret=do_clone(r,b); break; }
+        ret=do_clone(r,a,b,c,d,e); break; }
     case 190: ret=do_fork(r); break;     /* vfork -> fork */
     case 3: { struct file *f=getf(a); if(!f){ret=-EBADF;break;} if(!uptr_ok((void*)b,c)){ret=-EFAULT;break;} ret=file_read(f,(void*)b,c); break; }
     case 4: { struct file *f=getf(a); if(!f){ret=-EBADF;break;} if(!uptr_ok((void*)b,c)){ret=-EFAULT;break;} ret=file_write(f,(void*)b,c); break; }
     case 5: ret=open_common(-100,a,(int)b,(int)c); break;
     case 8: ret=open_common(-100,a,O_WRONLY|O_CREAT|O_TRUNC,(int)b); break;
     case 295: ret=open_common((int)a,b,(int)c,(int)d); break;
-    case 6: { struct file *f=getf(a); if(!f){ret=-EBADF;break;} current->fds[a]=NULL; current->cloexec&=~(1ull<<a); file_put(f); ret=0; break; }
+    case 6: { struct file *f=getf(a); if(!f){ret=-EBADF;break;} current->g->fds[a]=NULL; current->g->cloexec&=~(1ull<<a); file_put(f); ret=0; break; }
     case 7: case 114: { if(b && !uptr_ok((void*)b,4)){ret=-EFAULT;break;} ret=do_waitpid((int)a,(int*)b,(int)c); break; }
     case 10: if(!ustr_ok((char*)a)){ret=-EFAULT;break;} ret=vfs_unlink((char*)a); break;
-    case 40: { if(!ustr_ok((char*)a)){ret=-EFAULT;break;} struct inode *i=vfs_lookup_nofollow((char*)a,current->cwd);
+    case 40: { if(!ustr_ok((char*)a)){ret=-EFAULT;break;} struct inode *i=vfs_lookup_nofollow((char*)a,current->g->cwd);
         ret=!i?-ENOENT: i->type!=T_DIR?-ENOTDIR : vfs_unlink((char*)a); break; }
     case 301: { if(!ustr_ok((char*)b)){ret=-EFAULT;break;} struct inode *base=at_base((int)a,(char*)b); if(!base){ret=-EBADF;break;}
-        struct inode *sv=current->cwd; current->cwd=base;
+        struct inode *sv=current->g->cwd; current->g->cwd=base;
         if (c&0x200){ struct inode *i=vfs_lookup_nofollow((char*)b,base); ret=!i?-ENOENT: i->type!=T_DIR?-ENOTDIR : vfs_unlink((char*)b); }
         else { struct inode *i=vfs_lookup_nofollow((char*)b,base); ret=(i&&i->type==T_DIR)?-EISDIR:vfs_unlink((char*)b); }
-        current->cwd=sv; break; }
+        current->g->cwd=sv; break; }
     case 11: {
         if(!ustr_ok((char*)a)){ret=-EFAULT;break;}
         if(b && !uptr_ok((void*)b,4)){ret=-EFAULT;break;}
         if(c && !uptr_ok((void*)c,4)){ret=-EFAULT;break;}
         ret=do_execve((char*)a,(char**)b,(char**)c,r); if(ret==0) return; break; }
     case 12: { if(!ustr_ok((char*)a)){ret=-EFAULT;break;}
-        struct inode *i=vfs_lookup((char*)a,current->cwd);
-        if(!i) ret=-ENOENT; else if(i->type!=T_DIR) ret=-ENOTDIR; else { current->cwd=i; ret=0; } break; }
-    case 133: { struct file *f=getf(a); if(!f||!f->ino||f->ino->type!=T_DIR){ret=-EBADF;break;} current->cwd=f->ino; ret=0; break; }
+        struct inode *i=vfs_lookup((char*)a,current->g->cwd);
+        if(!i) ret=-ENOENT; else if(i->type!=T_DIR) ret=-ENOTDIR; else { current->g->cwd=i; ret=0; } break; }
+    case 133: { struct file *f=getf(a); if(!f||!f->ino||f->ino->type!=T_DIR){ret=-EBADF;break;} current->g->cwd=f->ino; ret=0; break; }
     case 13: ret=(int)unix_now(); break;
-    case 15: { if(!ustr_ok((char*)a)){ret=-EFAULT;break;} struct inode *i=vfs_lookup((char*)a,current->cwd); if(!i){ret=-ENOENT;break;} i->mode=b&07777; ret=0; break; }
+    case 15: { if(!ustr_ok((char*)a)){ret=-EFAULT;break;} struct inode *i=vfs_lookup((char*)a,current->g->cwd); if(!i){ret=-ENOENT;break;} i->mode=b&07777; ret=0; break; }
     case 94: { struct file *f=getf(a); if(!f||!f->ino){ret=-EBADF;break;} f->ino->mode=b&07777; ret=0; break; }
     case 306: { if(!ustr_ok((char*)b)){ret=-EFAULT;break;} struct inode *bs=at_base((int)a,(char*)b); struct inode *i=bs?vfs_lookup((char*)b,bs):NULL; if(!i){ret=-ENOENT;break;} i->mode=c&07777; ret=0; break; }
     case 16: case 182: case 198: case 212: case 207: case 95: case 298: ret=0; break;   /* chown family */
@@ -217,7 +218,7 @@ void syscall_dispatch(struct regs *r){
         if(!f->ino||(f->ino->type!=T_REG&&f->ino->type!=T_DIR)){ret=-ESPIPE;break;}
         int32_t off=(int32_t)c, np= e==0?off : e==1?(int32_t)f->pos+off : (int32_t)f->ino->size+off;
         if (np<0){ret=-EINVAL;break;} f->pos=np; ((uint32_t*)d)[0]=np; ((uint32_t*)d)[1]=0; ret=0; break; }
-    case 20: ret=current->pid; break;
+    case 20: ret=current->tgid; break;
     case 224: ret=current->pid; break;
     case 64: ret=current->ppid; break;
     case 328: ret=-ENOSYS; break;   /* eventfd2: not supported, callers fall back (silently) */
@@ -230,49 +231,50 @@ void syscall_dispatch(struct regs *r){
         if (d){ if (!uptr_ok((void*)d,16)) { ret=-EFAULT; break; } uint64_t *o=(uint64_t*)d; o[0]=o[1]=(b==7)?1024ull:0xFFFFFFFFFFFFFFFFull; }
         ret=0; break; }
     case 37: ret=do_kill_sig((int)a,(int)b); break;
-    case 238: ret=do_kill_sig((int)a,(int)c); break;
+    case 238: ret=do_tgkill(0,(int)a,(int)b); break;     /* tkill */
+    case 270: ret=do_tgkill((int)a,(int)b,(int)c); break; /* tgkill */
     case 38: if(!ustr_ok((char*)a)||!ustr_ok((char*)b)){ret=-EFAULT;break;} ret=vfs_rename((char*)a,(char*)b); break;
     case 302: case 353: { if(!ustr_ok((char*)b)||!ustr_ok((char*)d)){ret=-EFAULT;break;} ret=vfs_rename((char*)b,(char*)d); break; }
-    case 39: { if(!ustr_ok((char*)a)){ret=-EFAULT;break;} ret=vfs_create((char*)a,current->cwd,T_DIR,b&~current->umask&07777)?0:-EEXIST; break; }
+    case 39: { if(!ustr_ok((char*)a)){ret=-EFAULT;break;} ret=vfs_create((char*)a,current->g->cwd,T_DIR,b&~current->g->umask&07777)?0:-EEXIST; break; }
     case 296: { if(!ustr_ok((char*)b)){ret=-EFAULT;break;} struct inode *bs=at_base((int)a,(char*)b); if(!bs){ret=-EBADF;break;}
-        ret=vfs_create((char*)b,bs,T_DIR,c&~current->umask&07777)?0:-EEXIST; break; }
-    case 83: { if(!ustr_ok((char*)a)||!ustr_ok((char*)b)){ret=-EFAULT;break;} ret=vfs_symlink((char*)a,(char*)b,current->cwd); break; }
+        ret=vfs_create((char*)b,bs,T_DIR,c&~current->g->umask&07777)?0:-EEXIST; break; }
+    case 83: { if(!ustr_ok((char*)a)||!ustr_ok((char*)b)){ret=-EFAULT;break;} ret=vfs_symlink((char*)a,(char*)b,current->g->cwd); break; }
     case 304: { if(!ustr_ok((char*)a)||!ustr_ok((char*)c)){ret=-EFAULT;break;} struct inode *bs=at_base((int)b,(char*)c); ret=bs?vfs_symlink((char*)a,(char*)c,bs):-EBADF; break; }
-    case 85: { if(!ustr_ok((char*)a)||!uptr_ok((void*)b,c)){ret=-EFAULT;break;} ret=vfs_readlink((char*)a,current->cwd,(char*)b,(int)c); break; }
+    case 85: { if(!ustr_ok((char*)a)||!uptr_ok((void*)b,c)){ret=-EFAULT;break;} ret=vfs_readlink((char*)a,current->g->cwd,(char*)b,(int)c); break; }
     case 305: { if(!ustr_ok((char*)b)||!uptr_ok((void*)c,d)){ret=-EFAULT;break;} struct inode *bs=at_base((int)a,(char*)b); ret=bs?vfs_readlink((char*)b,bs,(char*)c,(int)d):-EBADF; break; }
     case 9: case 303: ret=-EPERM; break;   /* hard links unsupported */
-    case 33: { if(!ustr_ok((char*)a)){ret=-EFAULT;break;} struct inode *i=vfs_lookup((char*)a,current->cwd); ret=!i?-ENOENT:(int)mode_ok(i,(int)b); break; }
+    case 33: { if(!ustr_ok((char*)a)){ret=-EFAULT;break;} struct inode *i=vfs_lookup((char*)a,current->g->cwd); ret=!i?-ENOENT:(int)mode_ok(i,(int)b); break; }
     case 307: { if(!ustr_ok((char*)b)){ret=-EFAULT;break;} struct inode *bs=at_base((int)a,(char*)b); struct inode *i=bs?vfs_lookup((char*)b,bs):NULL; ret=!i?-ENOENT:(int)mode_ok(i,(int)c); break; }
-    case 60: { int old=current->umask; current->umask=a&0777; ret=old; break; }
+    case 60: { int old=current->g->umask; current->g->umask=a&0777; ret=old; break; }
     case 41: { struct file *f=getf(a); if(!f){ret=-EBADF;break;} file_get(f); int fd=fd_alloc(f); if(fd<0) file_put(f); ret=fd; break; }
     case 42: case 331: { if(!uptr_ok((void*)a,8)){ret=-EFAULT;break;}
         struct file *rf,*wf; ret=pipe_create(&rf,&wf); if(ret) break;
         int fr=fd_alloc(rf), fw=fd_alloc(wf);
-        if (fr<0||fw<0){ if(fr>=0) current->fds[fr]=NULL; if(fw>=0) current->fds[fw]=NULL; file_put(rf); file_put(wf); ret=-EMFILE; break; }
-        if (n==331){ if(b&0x80000){ current->cloexec|=(1ull<<fr)|(1ull<<fw); } if(b&O_NONBLOCK){ rf->flags|=O_NONBLOCK; wf->flags|=O_NONBLOCK; } }
+        if (fr<0||fw<0){ if(fr>=0) current->g->fds[fr]=NULL; if(fw>=0) current->g->fds[fw]=NULL; file_put(rf); file_put(wf); ret=-EMFILE; break; }
+        if (n==331){ if(b&0x80000){ current->g->cloexec|=(1ull<<fr)|(1ull<<fw); } if(b&O_NONBLOCK){ rf->flags|=O_NONBLOCK; wf->flags|=O_NONBLOCK; } }
         ((int*)a)[0]=fr; ((int*)a)[1]=fw; ret=0; break; }
     case 45: {
-        if (a==0){ ret=(int)current->brk; break; }
-        if (a<current->brk_start || a>=0x6F000000u){ ret=(int)current->brk; break; }
-        if (a>current->brk && vmm_alloc_range(current->pd,current->brk,a-current->brk)){ ret=(int)current->brk; break; }
-        if (a>current->brk) current->brk=(a+0xFFF)&~0xFFFu;
+        if (a==0){ ret=(int)current->g->brk; break; }
+        if (a<current->g->brk_start || a>=0x6F000000u){ ret=(int)current->g->brk; break; }
+        if (a>current->g->brk && vmm_alloc_range(current->pd,current->g->brk,a-current->g->brk)){ ret=(int)current->g->brk; break; }
+        if (a>current->g->brk) current->g->brk=(a+0xFFF)&~0xFFFu;
         ret=(int)a; break; }
     case 54: { struct file *f=getf(a); if(!f){ret=-EBADF;break;}
         if (!f->ops||!f->ops->ioctl){ret=-ENOTTY;break;} ret=f->ops->ioctl(f,b,c); break; }
     case 55: case 221: { struct file *f=getf(a); if(!f){ret=-EBADF;break;}
         switch (b){
-        case 0: case 1030: { int fd=-EMFILE; for (int i=(int)c;i<NOFILE;i++) if(!current->fds[i]){ fd=i; break; }
-            if (fd>=0){ file_get(f); current->fds[fd]=f; if(b==1030) current->cloexec|=1ull<<fd; else current->cloexec&=~(1ull<<fd); } ret=fd; break; }
-        case 1: ret=(current->cloexec>>a)&1; break;
-        case 2: if(c&1) current->cloexec|=1ull<<a; else current->cloexec&=~(1ull<<a); ret=0; break;
+        case 0: case 1030: { int fd=-EMFILE; for (int i=(int)c;i<NOFILE;i++) if(!current->g->fds[i]){ fd=i; break; }
+            if (fd>=0){ file_get(f); current->g->fds[fd]=f; if(b==1030) current->g->cloexec|=1ull<<fd; else current->g->cloexec&=~(1ull<<fd); } ret=fd; break; }
+        case 1: ret=(current->g->cloexec>>a)&1; break;
+        case 2: if(c&1) current->g->cloexec|=1ull<<a; else current->g->cloexec&=~(1ull<<a); ret=0; break;
         case 3: ret=f->flags; break;
         case 4: f->flags=(f->flags&~(O_NONBLOCK|O_APPEND))|(c&(O_NONBLOCK|O_APPEND)); ret=0; break;
         default: ret=0; break; }
         break; }
     case 63: case 330: { struct file *f=getf(a); if(!f||b>=NOFILE){ret=-EBADF;break;}
         if (a==b){ ret=(n==330)?-EINVAL:(int)b; break; }
-        file_get(f); if(current->fds[b]) file_put(current->fds[b]); current->fds[b]=f;
-        if (n==330 && (c&0x80000)) current->cloexec|=1ull<<b; else current->cloexec&=~(1ull<<b);
+        file_get(f); if(current->g->fds[b]) file_put(current->g->fds[b]); current->g->fds[b]=f;
+        if (n==330 && (c&0x80000)) current->g->cloexec|=1ull<<b; else current->g->cloexec&=~(1ull<<b);
         ret=(int)b; break; }
     case 66: current->sid=current->pgid=current->pid; ret=current->pid; break;
     case 57: { int pid=a?(int)a:current->pid; int pg=b?(int)b:pid; struct task *t=task_find(pid);
@@ -353,9 +355,9 @@ void syscall_dispatch(struct regs *r){
         uint32_t sv=f->pos; f->pos=d; ret=file_read(f,(void*)b,c); f->pos=sv; break; }
     case 181: { struct file *f=getf(a); if(!f||!f->ino||f->ino->type!=T_REG){ret=-ESPIPE;break;} if(!uptr_ok((void*)b,c)){ret=-EFAULT;break;}
         uint32_t sv=f->pos; f->pos=d; ret=file_write(f,(void*)b,c); f->pos=sv; break; }
-    case 92: { if(!ustr_ok((char*)a)){ret=-EFAULT;break;} struct inode *i=vfs_lookup((char*)a,current->cwd); ret=i?vfs_truncate(i,b):-ENOENT; break; }
+    case 92: { if(!ustr_ok((char*)a)){ret=-EFAULT;break;} struct inode *i=vfs_lookup((char*)a,current->g->cwd); ret=i?vfs_truncate(i,b):-ENOENT; break; }
     case 93: case 194: { struct file *f=getf(a); if(!f||!f->ino){ret=-EBADF;break;} ret=vfs_truncate(f->ino,b); break; }
-    case 193: { if(!ustr_ok((char*)a)){ret=-EFAULT;break;} struct inode *i=vfs_lookup((char*)a,current->cwd); ret=i?vfs_truncate(i,b):-ENOENT; break; }
+    case 193: { if(!ustr_ok((char*)a)){ret=-EFAULT;break;} struct inode *i=vfs_lookup((char*)a,current->g->cwd); ret=i?vfs_truncate(i,b):-ENOENT; break; }
     case 195: ret=stat_common(-100,a,b,0); break;
     case 196: ret=stat_common(-100,a,b,1); break;
     case 197: ret=fstat_common((int)a,b); break;
@@ -382,7 +384,7 @@ void syscall_dispatch(struct regs *r){
         { uint32_t rd=*(uint32_t*)(st+32); *(uint32_t*)(o+128)=rd>>8; *(uint32_t*)(o+132)=rd&0xFF; }
         ret=rr; break; }
     case 220: { struct file *f=getf(a); if(!f){ret=-EBADF;break;} if(!uptr_ok((void*)b,c)){ret=-EFAULT;break;} ret=vfs_getdents64(f,(uint8_t*)b,(int)c); break; }
-    case 183: { if(!uptr_ok((void*)a,b)){ret=-EFAULT;break;} int r2=vfs_getcwd(current->cwd,(char*)a,(int)b); ret=r2?r2:(int)strlen((char*)a)+1; break; }
+    case 183: { if(!uptr_ok((void*)a,b)){ret=-EFAULT;break;} int r2=vfs_getcwd(current->g->cwd,(char*)a,(int)b); ret=r2?r2:(int)strlen((char*)a)+1; break; }
     case 21: { if(!ustr_ok((char*)b)){ret=-EFAULT;break;} const char *ty=(c&&ustr_ok((char*)c))?(char*)c:""; ret=do_mount(a&&ustr_ok((char*)a)?(char*)a:"",(char*)b,ty); break; }
     case 52: ret=0; break;
     case 88: { if (b==0x28121969u || b==672274793u){ if(c==0x01234567u) acpi_reboot(); else if(c==0x4321FEDCu||c==0xCDEF0123u) acpi_poweroff(); ret=0; } else ret=-EINVAL; break; }
@@ -393,15 +395,16 @@ void syscall_dispatch(struct regs *r){
     case 243: { /* set_thread_area */
         if(!uptr_ok((void*)a,16)){ret=-EFAULT;break;} uint32_t *u=(uint32_t*)a;
         current->tls_base=u[1]; gdt_set_tls(u[1]); u[0]=6; ret=0; break; }
-    case 258: ret=current->pid; break;
+    case 258: current->clear_tid=a; ret=current->pid; break;   /* set_tid_address */
     case 311: ret=0; break;
-    case 240: ret=-ENOSYS; break;     /* futex: single-threaded programs only */
+    case 240: ret=do_futex(a,(int)b,c,d,e,r->ebp); break;
+    case 422: ret=do_futex64(a,(int)b,c,d,e,r->ebp,1); break;   /* futex_time64 */
     case 29: ret=-EINVAL; break;
     case 27: { uint32_t old=current->alarm_tick? (current->alarm_tick-ticks+99)/100 : 0; current->alarm_tick = a? ticks+a*100 : 0; ret=(int)old; break; }
     case 174: { /* rt_sigaction */
         if (a<1||a>32||a==9||a==19){ret=-EINVAL;break;}
         if (e!=8 && d!=8){ ret=-EINVAL; break; }
-        struct sigact *sa=&current->sa[a];
+        struct sigact *sa=&current->g->sa[a];
         if (c){ if(!uptr_ok((void*)c,20)){ret=-EFAULT;break;} memcpy((void*)c,sa,20); }
         if (b){ if(!uptr_ok((void*)b,20)){ret=-EFAULT;break;} memcpy(sa,(void*)b,20);
             if (sa->handler==1 || (sa->handler==0 && (a==17||a==18||a==23||a==28))) current->sigpend&=~(1u<<a); }
