@@ -55,6 +55,8 @@ $(UBIN)/nexinit: user/musl/nexinit.c
 	@mkdir -p $(UBIN); $(MUSLCC) -o $@ $<
 $(UBIN)/nettest: user/musl/nettest.c
 	@mkdir -p $(UBIN); $(MUSLCC) -o $@ $<
+$(UBIN)/memtest: user/musl/memtest.c
+	@mkdir -p $(UBIN); $(MUSLCC) -o $@ $<
 XCLIENTS=xterm xedit
 ifneq ($(CONFIG_PKG_XCLOCK),y)
 XCLIENTS+=xclock
@@ -62,7 +64,7 @@ endif
 $(UBIN)/%: build/user/%.o $(ULIB)
 	@mkdir -p $(UBIN); $(ULINK)
 build/user/xterm.o build/user/xclock.o build/user/xedit.o: user/lib/xlib.h
-EXTRABINS=$(UBIN)/nexinit $(UBIN)/nettest $(UBIN)/musl-hello $(UBIN)/Xnex $(addprefix $(UBIN)/,$(XCLIENTS))
+EXTRABINS=$(UBIN)/nexinit $(UBIN)/nettest $(UBIN)/memtest $(UBIN)/musl-hello $(UBIN)/Xnex $(addprefix $(UBIN)/,$(XCLIENTS))
 USERBINS=$(UBIN)/init $(UBIN)/sh $(addprefix $(UBIN)/,$(TOOLS)) $(EXTRABINS)
 
 # ---- userland packages selected in Kconfig ----
