@@ -28,3 +28,8 @@ If you redistribute a Nex ISO, offer that source too. The ISO also contains GRUB
 The `notux-kernel` project (https://github.com/notux-dev/notux-kernel, MIT) was the inspiration for the
 Linux-ABI + musl + mksh + OpenRC direction. No source code was copied from it: Nex is a 32-bit design
 and its Linux ABI layer was written for this tree.
+
+## ACPICA (AML interpreter) — third_party/acpica
+Release R2025_04_04 from https://github.com/acpica/acpica, components `dispatcher events executer hardware namespace parser resources tables utilities`
+(debugger and disassembler removed; `resources/rsdump.c` removed). Only change to upstream files: `include/platform/acenv.h` selects the new `acnex.h` platform header.
+Licence: dual BSD-3-Clause / GPL-2.0 (the BSD option is used), see the headers of each file. OS layer: `kernel/acpi_osl.c`; integration: `kernel/acpi_aml.c`.

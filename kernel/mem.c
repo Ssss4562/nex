@@ -48,6 +48,14 @@ void phys_read(uint32_t pa, void *dst, uint32_t n){
         d+=c; pa+=c; n-=c;
     }
 }
+void phys_write(uint32_t pa, const void *src, uint32_t n){
+    const uint8_t *s=src;
+    while (n){
+        uint32_t off=pa&0xFFF, c=PAGE_SIZE-off; if (c>n) c=n;
+        uint32_t f=irq_save(); memcpy((uint8_t*)kmap(pa&~0xFFFu,2)+off,s,c); irq_restore(f);
+        s+=c; pa+=c; n-=c;
+    }
+}
 /* page for USER DATA: prefers RAM above 1 GB (keeps the low gigabyte free for the kernel), falls back to low RAM. Zeroed. */
 uint32_t pmm_alloc_user(void){
     if (npages>LOWPAGES){
@@ -164,6 +172,21 @@ static void vio_map(uint32_t phys, uint32_t nslots, uint32_t fl){
     iomap[niomap].phys=base; iomap[niomap].virt=v; iomap[niomap].n=nslots; niomap++; vio_next+=nslots;
 }
 /* physical device address -> kernel virtual address (valid in every address space); falls back to the physical address when not registered */
+uint32_t vmm_id_top;                                    /* end of the identity-mapped RAM */
+/* Map an arbitrary physical range (e.g. an AML OperationRegion) uncached into the kernel-only window. The new page-directory
+   entries are also copied into every existing address space, because they were cloned from kernel_pd at creation time.      */
+void *vmm_ioremap_dyn(uint32_t phys, uint32_t len){
+    if (!len) len=1;
+    if ((uint64_t)phys+len<=vmm_id_top) return (void*)phys;
+    uint32_t last=phys+len-1; if (last<phys) return NULL;
+    if (io_covered(phys) && io_covered(last)) return ioremap(phys);
+    uint32_t base=phys&~0x3FFFFFu, n=((last>>22)-(base>>22))+1;
+    int before=niomap; vio_map(base,n,0x18);                 /* PWT|PCD: uncached */
+    if (niomap==before) return NULL;
+    uint32_t v=iomap[niomap-1].virt;
+    for (int i=0;i<NTASK;i++){ struct task *t=tasks[i]; if (t && t->pd && t->pd!=kernel_pd) for (uint32_t k=0;k<n;k++) t->pd[(v>>22)+k]=kernel_pd[(v>>22)+k]; }
+    return ioremap(phys);
+}
 void *ioremap(uint32_t phys){
     for (int i=0;i<niomap;i++) if (phys>=iomap[i].phys && phys<iomap[i].phys+iomap[i].n*0x400000u) return (void*)(iomap[i].virt+(phys-iomap[i].phys));
     return (void*)phys;
@@ -172,6 +195,7 @@ void vmm_init(uint32_t ram_top, uint32_t fb_phys){
     kernel_pd=(uint32_t*)pmm_alloc();
     kmap_pt=(uint32_t*)pmm_alloc(); kernel_pd[KMAP_BASE>>22]=(uint32_t)kmap_pt|PTE_P|PTE_W;
     uint32_t n=(ram_top+0x3FFFFF)>>22; if (n>256) n=256;
+    vmm_id_top=n<<22;
     for (uint32_t i=0;i<n;i++) kernel_pd[i]=(i<<22)|PTE_P|PTE_W|0x80;
     for (int k=0;k<8;k+=2) if (vmm_ram_hint[k]) for (uint32_t i=vmm_ram_hint[k]>>22;i<=(vmm_ram_hint[k+1]>>22) && i<1024;i++) if (i>=n && i>=(USER_TOP>>22)) kernel_pd[i]=(i<<22)|PTE_P|PTE_W|0x80;   /* RAM ranges above the identity map */
     if (fb_phys){

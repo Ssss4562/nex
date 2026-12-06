@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added (ACPI / AML, kernel command line)
+- **AML interpreter**: ACPICA R2025_04_04 ported (`third_party/acpica`, OS layer `kernel/acpi_osl.c`). Batteries (`_BIF/_BIX/_BST`), AC adapters (`_PSR`), thermal zones (`_TMP/_CRT/_PSV/_HOT`), a polled embedded-controller driver for EC operation regions (needed for laptop batteries; untested on real hardware) and power-off via `_PTS`/`\_S5` are exposed as `/proc/acpi/{battery,ac,thermal,devices}`. Verified in QEMU with a test SSDT (`tests/acpi-battery-test.asl`, `-acpitable file=...`). No S3 suspend yet (needs a real-mode resume trampoline)
+- **Kernel command line** (`kernel/cmdline.c`): built-in + boot-loader line, `/proc/cmdline`, `init=PATH`, `quiet`, `video=WxH`, `acpi_verbose`, unknown `key=value` to init's environment and other words to its arguments (`--` ends kernel parameters), `cmdline_has/get/int` API
 ### Added (audio)
 - **Kernel software mixer** for `/dev/dsp` and `/dev/audio`: every open is an independent stream (own rate/format/channels), streams are summed with saturation into the DMA ring; **/dev/mixer** (OSS `SOUND_MIXER_VOLUME`/`PCM`) for master volume. Verified by recording QEMU HDA output (two simultaneous tones, half volume). HDA MMIO window is now mapped (fixes a page fault when the controller BAR lies outside the NIC window). `tests/audio-mix.c`
 

@@ -15,6 +15,7 @@ static uint8_t sum8(const uint8_t *p,uint32_t n){ uint8_t s=0; while(n--) s+=*p+
 /* UEFI firmware does not put the RSDP in the BIOS areas; with a UEFI-booted GRUB it lives in ACPI reclaimable/NVS memory. main.c hands us those ranges. */
 static uint32_t acpi_rng[16][2]; static int acpi_nrng;
 void acpi_add_range(uint32_t base, uint32_t len){ if (acpi_nrng<16 && len) { acpi_rng[acpi_nrng][0]=base; acpi_rng[acpi_nrng][1]=base+len; acpi_nrng++; } }
+uint32_t acpi_rsdp_phys;
 static uint32_t find_rsdp(void){
     uint8_t b[20]; uint16_t ebda=0; phys_read(0x40E,&ebda,2);
     uint32_t ranges[2][2]={{(uint32_t)ebda<<4,((uint32_t)ebda<<4)+1024},{0xE0000,0x100000}};
@@ -58,7 +59,7 @@ static void gas_reset_setup(const uint8_t *f,uint32_t len){
 }
 
 void acpi_init(void){
-    uint32_t rp=find_rsdp();
+    uint32_t rp=find_rsdp(); acpi_rsdp_phys=rp;
     if (!rp){ klogf("[acpi] no RSDP found (legacy PC-AT power control only)\n"); return; }
     uint8_t r[36]; phys_read(rp,r,36);
     uint32_t sdt=*(uint32_t*)(r+16); int is64=0;
@@ -98,8 +99,10 @@ void acpi_init(void){
     if (pm1a_sts && pm1a_en && !(fadt_flags&(1u<<4))){ outw(pm1a_sts,0x100); outw(pm1a_en,inw(pm1a_en)|0x100); btn_on=1; klogf("[acpi] fixed power button enabled\n"); }
 }
 
+int acpica_poweroff(void);
 void acpi_poweroff(void){
     klogf("[acpi] powering off\n");
+    acpica_poweroff();                                       /* AML way (_PTS, \_S5) when the interpreter runs; falls through otherwise */
     if (have_fadt && have_s5 && pm1a_cnt){
         if (!(inw(pm1a_cnt)&1) && smi_cmd && acpi_enable_val){ outb(smi_cmd,acpi_enable_val); for (volatile int d=0;d<2000000;d++); }
         outw(pm1a_cnt,(uint16_t)((slp_a<<10)|(1<<13)));

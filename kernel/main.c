@@ -13,6 +13,7 @@ void net_init(void);
 void audio_init(void);
 void klogdev_init(void);
 
+void acpica_init(void);
 uint32_t rtc_unix_time(void);
 static void init_main(void){
     struct file *f;
@@ -20,11 +21,17 @@ static void init_main(void){
         current->g->fds[0]=f; file_get(f); current->g->fds[1]=f; file_get(f); current->g->fds[2]=f;
     }
     current->g->cwd=vfs_lookup("/root",NULL);
+    acpica_init();                                  /* AML interpreter: needs the scheduler and timer, so it runs here */
     klogf("[init] kernel init thread running, executing /sbin/init\n");
-    static char *argv[]={"/sbin/init",NULL};
-    static char *envp[]={"PATH=/bin:/sbin:/usr/bin:/usr/sbin","HOME=/root","TERM=linux","USER=root","SHELL=/bin/sh",NULL};
-    int e=do_execve("/sbin/init",argv,envp,NULL);
-    if (e) { argv[0]="/bin/init"; e=do_execve("/bin/init",argv,envp,NULL); }
+    static char store[400], ipath[96]; static char *argv[16], *envp[24];
+    int argc=1, envc=0;
+    static char *defenv[]={"PATH=/bin:/sbin:/usr/bin:/usr/sbin","HOME=/root","TERM=linux","USER=root","SHELL=/bin/sh"};
+    for (unsigned i=0;i<sizeof defenv/sizeof *defenv;i++) envp[envc++]=defenv[i];
+    if (!cmdline_get("init",ipath,sizeof ipath) || !ipath[0]) strcpy(ipath,"/sbin/init");     /* init=/path on the command line */
+    argv[0]=ipath;
+    cmdline_init_args(store,sizeof store,argv,&argc,16,envp,&envc,24);
+    int e=do_execve(ipath,argv,envp,NULL);
+    if (e && !strcmp(ipath,"/sbin/init")) { strcpy(ipath,"/bin/init"); e=do_execve("/bin/init",argv,envp,NULL); }
     kprintf("\x1b[1;31mFATAL: cannot exec /bin/init (%d)\x1b[0m\n",e);
     for(;;) asm volatile("hlt");
 }
@@ -32,11 +39,7 @@ static void init_main(void){
 extern char _binary_build_initrd_img_start[] __attribute__((weak));
 extern char _binary_build_initrd_img_end[] __attribute__((weak));
 struct mmap_ent { uint32_t size, base_lo, base_hi, len_lo, len_hi, type; } __attribute__((packed));
-static int has_opt1(const char *cmd, const char *opt){
-    if (!cmd) return 0; int l=strlen(opt);
-    for (const char *p=cmd;*p;p++) if ((p==cmd||p[-1]==' ') && !memcmp(p,opt,l) && (p[l]==0||p[l]==' ')) return 1;
-    return 0;
-}
+static int has_opt1(const char *cmd, const char *opt){ (void)cmd; return cmdline_has(opt); }   /* all command line queries go through cmdline.c */
 static void cpu_log(void){
     uint32_t a,b,c,d,mx; char v[13];
     asm volatile("cpuid":"=a"(mx),"=b"(b),"=c"(c),"=d"(d):"a"(0));
@@ -78,9 +81,10 @@ static void mbi_log(uint32_t magic, struct mbi *mbi){
     }
 }
 /* option present in the boot loader's command line or in the built-in CONFIG_CMDLINE */
-static int has_opt(const char *cmd, const char *opt){ return has_opt1(cmd,opt) || has_opt1(CONFIG_CMDLINE,opt); }
+static int has_opt(const char *cmd, const char *opt){ (void)cmd; return cmdline_has(opt); }
 void kmain(uint32_t magic, struct mbi *mbi){
     serial_init();
+    cmdline_init((magic==0x2BADB002 && (mbi->flags&4)) ? (const char*)mbi->cmdline : NULL);
     uint32_t top=64u<<20;
     if (magic==0x2BADB002 && (mbi->flags&1)) top=0x100000+mbi->mem_upper*1024;
     /* The memory map (BIOS e820 or the UEFI map as converted by GRUB) is authoritative: under UEFI "mem_upper" only covers the

@@ -26,6 +26,8 @@ char *strncpy(char *d, const char *s, size_t n){
 }
 char *strcat(char *d, const char *s){ strcpy(d+strlen(d),s); return d; }
 char *strchr(const char *s, int c){ for(;*s;s++) if(*s==(char)c) return (char*)s; return c==0?(char*)s:NULL; }
+char *strstr(const char *h, const char *n){ size_t l=strlen(n); if(!l) return (char*)h; for(;*h;h++) if(*h==*n && !strncmp(h,n,l)) return (char*)h; return NULL; }
+char *strncat(char *d, const char *s, size_t n){ char *r=d; while(*d) d++; while(n-- && *s) *d++=*s++; *d=0; return r; }
 char *strrchr(const char *s, int c){ const char *r=NULL; for(;*s;s++) if(*s==(char)c) r=s; return (char*)r; }
 
 static int put_num(char *out, int pos, int n, uint32_t v, int base, int upper, int width, int zero, int neg, int left){
@@ -105,6 +107,8 @@ void klogf(const char *fmt, ...){
     int n=kvsnprintf(b+p,sizeof b-p,fmt,ap); va_end(ap);
     n+=p; if (n>(int)sizeof b-1) n=sizeof b-1;
     for (int i=0;i<n;i++) klog_put(b[i]);
+    /* "quiet": keep the ring buffer (dmesg) but only show problems on the console */
+    if (klog_quiet && !strstr(b,"ERROR") && !strstr(b,"WARN") && !strstr(b,"FATAL") && !strstr(b,"fail") && !strstr(b,"EXCEPTION")) return;
     console_write(b,n);
 }
 void panic(const char *msg){

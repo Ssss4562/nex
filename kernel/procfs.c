@@ -29,6 +29,10 @@ static void g_cpuinfo(char *o,int n){
 }
 static void g_mounts(char *o,int n){ ksnprintf(o,n,"rootfs / rootfs rw 0 0\nproc /proc proc rw 0 0\ntmpfs /tmp tmpfs rw 0 0\ndevtmpfs /dev devtmpfs rw 0 0\n"); }
 static void g_stat(char *o,int n){ ksnprintf(o,n,"cpu  %u 0 0 %u 0 0 0 0 0 0\ncpu0 %u 0 0 %u 0 0 0 0 0 0\nbtime %u\nprocesses 1\n",ticks/2,ticks/2,ticks/2,ticks/2,boot_time); }
+void acpi_proc_battery(char*,int); void acpi_proc_ac(char*,int); void acpi_proc_thermal(char*,int); void acpi_proc_devices(char*,int);
+static void g_acpi_battery(char *o,int n){ acpi_proc_battery(o,n); } static void g_acpi_ac(char *o,int n){ acpi_proc_ac(o,n); }
+static void g_acpi_thermal(char *o,int n){ acpi_proc_thermal(o,n); } static void g_acpi_devices(char *o,int n){ acpi_proc_devices(o,n); }
+static void g_cmdline(char *o,int n){ ksnprintf(o,n,"%s\n",cmdline_all()); }
 static void g_loadavg(char *o,int n){ ksnprintf(o,n,"0.00 0.00 0.00 1/1 1\n"); }
 static void g_filesystems(char *o,int n){ ksnprintf(o,n,"nodev\tproc\nnodev\ttmpfs\nnodev\tdevtmpfs\n"); }
 
@@ -38,10 +42,11 @@ static void g_netdev(char *o,int n){ net_proc_dev(o,n); }
 static void g_netroute(char *o,int n){ net_proc_route(o,n); }
 void net_proc_nex(char *o, int n); static void g_nexnet(char *o,int n){ net_proc_nex(o,n); }
 void pci_proc(char *o, int n); static void g_pci(char *o,int n){ pci_proc(o,n); }
+DEF(cmdline) DEF(acpi_battery) DEF(acpi_ac) DEF(acpi_thermal) DEF(acpi_devices)
 DEF(meminfo) DEF(uptime) DEF(version) DEF(cpuinfo) DEF(mounts) DEF(stat) DEF(loadavg) DEF(filesystems)
 #define OPS(name) static const struct fops ops_##name={rd_##name,NULL,NULL,NULL,NULL};
 DEF(netdev) DEF(netroute) DEF(nexnet) DEF(pci) OPS(netdev) OPS(netroute) OPS(nexnet) OPS(pci)
-OPS(meminfo) OPS(uptime) OPS(version) OPS(cpuinfo) OPS(mounts) OPS(stat) OPS(loadavg) OPS(filesystems)
+OPS(cmdline) OPS(acpi_battery) OPS(acpi_ac) OPS(acpi_thermal) OPS(acpi_devices) OPS(meminfo) OPS(uptime) OPS(version) OPS(cpuinfo) OPS(mounts) OPS(stat) OPS(loadavg) OPS(filesystems)
 
 static struct task *pid_task(struct inode *n){ return task_find((int)n->priv); }
 static int rd_pstat(struct file *f, void *b, size_t n){
@@ -102,7 +107,8 @@ void proc_init(void){
     mk(proc_root,"version",T_REG,&ops_version,NULL); mk(proc_root,"cpuinfo",T_REG,&ops_cpuinfo,NULL);
     mk(proc_root,"mounts",T_REG,&ops_mounts,NULL); mk(proc_root,"stat",T_REG,&ops_stat,NULL);
     { struct inode *nd=mk(proc_root,"net",T_DIR,NULL,NULL); mk(nd,"dev",T_REG,&ops_netdev,NULL); mk(nd,"route",T_REG,&ops_netroute,NULL); mk(nd,"nex",T_REG,&ops_nexnet,NULL); }
-    mk(proc_root,"pci",T_REG,&ops_pci,NULL);
+    mk(proc_root,"pci",T_REG,&ops_pci,NULL); mk(proc_root,"cmdline",T_REG,&ops_cmdline,NULL);
+    { struct inode *ad=mk(proc_root,"acpi",T_DIR,NULL,NULL); mk(ad,"battery",T_REG,&ops_acpi_battery,NULL); mk(ad,"ac",T_REG,&ops_acpi_ac,NULL); mk(ad,"thermal",T_REG,&ops_acpi_thermal,NULL); mk(ad,"devices",T_REG,&ops_acpi_devices,NULL); }
     mk(proc_root,"loadavg",T_REG,&ops_loadavg,NULL); mk(proc_root,"filesystems",T_REG,&ops_filesystems,NULL);
 }
 int do_mount(const char *src, const char *tgt, const char *type){

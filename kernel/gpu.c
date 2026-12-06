@@ -54,12 +54,8 @@ void gpu_init(const char *cmdline){
     present=1; virt_h=fbi.height; yoff=0;
     klogf("[gpu] Bochs/QEMU VBE (dispi %04x), video memory %u KB, mode switching + page flipping available\n",id,vram>>10);
     /* video=WxH on the kernel command line */
-    for (const char *s=cmdline; s && *s; s++){
-        if ((s==cmdline||s[-1]==' ') && !strncmp(s,"video=",6)){
-            uint32_t w=0,h=0; const char *q=s+6; while(*q>='0'&&*q<='9') w=w*10+(*q++-'0');
-            if (*q=='x'){ q++; while(*q>='0'&&*q<='9') h=h*10+(*q++-'0'); }
-            if (w && h){ if (gpu_set_mode(w,h,h)==0) klogf("[gpu] video=%ux%u set\n",w,h); else klogf("[gpu] video=%ux%u refused\n",w,h); }
-            break;
-        }
-    }
+    { char v[24]; if (cmdline_get("video",v,sizeof v)){
+        uint32_t w=0,h=0; const char *q=v; while(*q>='0'&&*q<='9') w=w*10+(*q++-'0');
+        if (*q=='x'){ q++; while(*q>='0'&&*q<='9') h=h*10+(*q++-'0'); }
+        if (w && h){ if (gpu_set_mode(w,h,h)==0) klogf("[gpu] video=%ux%u set\n",w,h); else klogf("[gpu] video=%ux%u refused\n",w,h); } } }
 }

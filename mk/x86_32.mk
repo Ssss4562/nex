@@ -1,7 +1,12 @@
 CC=gcc
 CFLAGS=-m32 -std=gnu99 -O2 -Wall -Wextra -Wno-unused-parameter -ffreestanding -fno-stack-protector -fno-pic -fno-pie -fno-builtin-printf -mno-sse -mno-mmx -Iinclude -fcf-protection=none -fno-asynchronous-unwind-tables
 KSRC=$(wildcard kernel/*.c)
-KOBJ=$(patsubst %.c,build/%.o,$(KSRC)) build/boot/boot.o build/boot/isr.o
+ACSRC=$(wildcard third_party/acpica/components/*/*.c)
+ACOBJ=$(patsubst %.c,build/%.o,$(ACSRC))
+KOBJ=$(patsubst %.c,build/%.o,$(KSRC)) $(ACOBJ) build/boot/boot.o build/boot/isr.o
+# ACPICA (AML interpreter), third-party code: built with its own include path and without our warning flags
+$(ACOBJ): CFLAGS += -D__NEX__ -Ithird_party/acpica/include -w
+build/kernel/acpi_osl.o build/kernel/acpi_aml.o: CFLAGS += -D__NEX__ -Ithird_party/acpica/include
 
 all: build/nex.bin
 
