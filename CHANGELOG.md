@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added (accounts)
+- **User and group management**, Debian style: BusyBox rebuilt with the full applet set (`adduser`, `addgroup`, `deluser`, `delgroup`, `passwd`, `chpasswd`, `cryptpw`, `mkpasswd`, `su`, `login`, `getty`, `sulogin`, `vlock`, `setpriv`, `setuidgid`, ...; 392 applets, passwords hashed with SHA-512 by default) plus `/usr/sbin/usertool`, one binary dispatched on `argv[0]` that implements `useradd`, `usermod`, `userdel`, `groupadd`, `groupmod`, `groupdel` and `chage` over `/etc/passwd`, `/etc/group` and `/etc/shadow` (temp file + rename, so a crash never leaves half a database). Ships `/etc/shadow`, `/etc/login.defs`, `/etc/default/useradd` and `/etc/skel`; `wheel` moves to gid 998 because `uucp` already owns 10. New `docs/ACCOUNTS.md`, `user/musl/usertool.c`; `memtest` probe for the musl userland
+
+### Fixed (kernel)
+- AF_UNIX sockets had a 4 KB queue and a non-blocking write could return short, which the X server and its clients both treat as a broken connection (`XIO: fatal IO error`); the queue is now 256 KB and a write that has already moved bytes waits for the reader instead of reporting a partial count
+- A 128 MB guest ran out of memory building the `XListFonts` reply (five 786 KB answers) and the X server died; `run.sh` now boots with 256 MB
+- `link(2)`/`linkat(2)` returned `EPERM`, so `passwd` could not keep its `/etc/passwd-` and `/etc/shadow-` backups; they are now served as a copy of the inode, since the VFS has no link counts. `setgroups` is accepted and `getgroups` reports an empty list, which is what `su` needs on a single-user kernel
+- The idle watchdog dumped the task table every two seconds and the boot-time syscall trace logged every unimplemented call; the watchdog now reports only a real stall and `sys_trace` defaults to 0
+- The userland is built with `-mno-sse -mno-sse2 -mno-mmx` (the kernel sets CR4.PSE but not CR4.OSFXSR, so SSE instructions fault with `#UD`)
+
 ### Added (audio)
 - **Kernel software mixer** for `/dev/dsp` and `/dev/audio`: every open is an independent stream (own rate/format/channels), streams are summed with saturation into the DMA ring; **/dev/mixer** (OSS `SOUND_MIXER_VOLUME`/`PCM`) for master volume. Verified by recording QEMU HDA output (two simultaneous tones, half volume). HDA MMIO window is now mapped (fixes a page fault when the controller BAR lies outside the NIC window). `tests/audio-mix.c`
 
