@@ -129,6 +129,7 @@ void kmain(uint32_t magic, struct mbi *mbi){
     int fbok=nofb?-1:fb_init(mfb,mpitch,mw,mh,mbpp);
     if (nofb) fb_disable();
     console_init();
+    gpu_init((magic==0x2BADB002 && (mbi->flags&4)) ? (const char*)mbi->cmdline : CONFIG_CMDLINE);
     kprintf("\x1b[1;36mNex " CONFIG_VERSION "\x1b[0m  i386 Unix-like kernel  (built " __DATE__ " " __TIME__ ")\n");
     klogf("[boot] kernel image: %p - %p (%u KB), stack/GDT/IDT/PIC remapped to vectors 32-47 done\n",(void*)0x100000,&_kernel_end,((uint32_t)&_kernel_end-0x100000)>>10);
 #if CONFIG_VERBOSE_BOOT

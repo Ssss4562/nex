@@ -335,6 +335,20 @@ void console_init(void){
     if (vgatext) for (int i=0;i<80*25;i++) vga[i]=0x0720;
     top=0; bot=nrows-1; attr_update(); cx=cy=0; cursor_show(1);
 }
+/* video mode changed at run time (gpu.c): recompute the text geometry, rebuild the shadow copy and redraw */
+void console_mode_changed(void){
+    if (!fb) return;
+    pw=fbi.pitch/4;
+    ncols=fbi.width/8; if (ncols>COLS) ncols=COLS;
+    nrows=fbi.height/16; if (nrows>ROWS) nrows=ROWS;
+#if CONFIG_CONSOLE_SHADOW
+    if (sh){ kfree(sh); sh=NULL; }
+    sh=kmalloc((size_t)pw*nrows*16*4+64); if (sh) memset(sh,0,(size_t)pw*nrows*16*4);
+#endif
+    for (uint32_t y=0;y<fbi.height;y++) for (uint32_t x=0;x<fbi.width;x++) fb[y*pw+x]=0;
+    top=0; bot=nrows-1; if (cx>=ncols) cx=ncols-1; if (cy>=nrows) cy=nrows-1;
+    if (!gfx) console_redraw();
+}
 static int gfx_owner;
 /* if the process that switched the console to graphics mode (X server) dies, give the text console back - otherwise the screen stays frozen */
 void console_owner_exit(int pid){ if (gfx_owner && pid==gfx_owner){ gfx_owner=0; console_set_graphics(0); kbd_set_gfx(0); } }
@@ -643,12 +657,24 @@ static int rnd_read(struct file *f, void *b, size_t n){
 static int fb_ioctl(struct file *f, uint32_t c, uint32_t a){
     (void)f;
     if (c==0x7100 && uptr_ok((void*)a,sizeof fbi)){ memcpy((void*)a,&fbi,sizeof fbi); return 0; }
-    if (c==0x4600 && uptr_ok((void*)a,160)){ uint32_t *v=(uint32_t*)a; memset(v,0,160);
-        v[0]=fbi.width; v[1]=fbi.height; v[2]=fbi.width; v[3]=fbi.height; v[6]=32;
+    if (c==0x4600 && uptr_ok((void*)a,160)){ uint32_t *v=(uint32_t*)a; memset(v,0,160);   /* FBIOGET_VSCREENINFO */
+        v[0]=fbi.width; v[1]=fbi.height; v[2]=fbi.width; v[3]=gpu_virtual_height(); v[5]=gpu_yoffset(); v[6]=32;
         v[8]=16; v[9]=8; v[11]=8; v[12]=8; v[14]=0; v[15]=8; return 0; }       /* red@16 green@8 blue@0 */
-    if (c==0x4602 && uptr_ok((void*)a,80)){ uint32_t *v=(uint32_t*)a; memset(v,0,80);
-        memcpy((void*)a,"nexfb",6); v[4]=fbi.phys; v[5]=fbi.pitch*fbi.height; v[7]=0; v[8]=2; v[11]=fbi.pitch; return 0; }
-    if (c==0x4601 || c==0x4606 || c==0x4611) return 0;           /* FBIOPUT_VSCREENINFO / FBIOPAN_DISPLAY / FBIOBLANK: fixed mode, accept */
+    if (c==0x4602 && uptr_ok((void*)a,68)){ uint32_t *v=(uint32_t*)a; memset(v,0,68);     /* FBIOGET_FSCREENINFO */
+        memcpy((void*)a,"nexfb",6); v[4]=fbi.phys; v[5]=gpu_present()?gpu_vram():fbi.pitch*fbi.height; v[7]=0; v[8]=2; v[11]=fbi.pitch; return 0; }
+    if (c==0x4601 && uptr_ok((void*)a,160)){                                              /* FBIOPUT_VSCREENINFO */
+        uint32_t *v=(uint32_t*)a;
+        if (v[6] && v[6]!=32) return -EINVAL;
+        if (v[0]!=fbi.width || v[1]!=fbi.height || (v[3] && v[3]!=gpu_virtual_height())){
+            if (!gpu_present()) return (v[0]==fbi.width && v[1]==fbi.height)?0:-EINVAL;
+            int r=gpu_set_mode(v[0],v[1],v[3]); if (r) return r;
+        }
+        return 0; }
+    if (c==0x4606){                                                                       /* FBIOPAN_DISPLAY: var.yoffset */
+        if (!uptr_ok((void*)a,160)) return -EFAULT;
+        if (!gpu_present()) return 0;
+        return gpu_pan(((uint32_t*)a)[5]); }
+    if (c==0x4611) return 0;                                                              /* FBIOBLANK */
     return -ENOTTY;
 }
 static const struct fops null_ops={null_read,null_write,NULL,NULL,NULL};

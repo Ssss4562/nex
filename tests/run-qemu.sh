@@ -5,7 +5,7 @@ set -e; cd "$(dirname "$0")/.."
 progs=${@:-$(ls tests/*.c | xargs -n1 basename | sed 's/\.c$//')}
 mkdir -p rootfs/usr/bin
 for p in $progs; do
-  /opt/musl32/bin/musl-gcc -static -O1 -Wl,-Ttext-segment=0x40000000 -Wl,-z,norelro -fno-pie -no-pie -pthread tests/$p.c -o rootfs/usr/bin/t-$p
+  /opt/musl32/bin/musl-gcc -static -O1 -Wl,-Ttext-segment=0x40000000 -Wl,-z,norelro -fno-pie -no-pie -pthread -idirafter /opt/musl32/kinc tests/$p.c -o rootfs/usr/bin/t-$p
 done
 make >/dev/null
 trap 'for p in $progs; do rm -f rootfs/usr/bin/t-$p; done' EXIT

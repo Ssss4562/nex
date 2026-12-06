@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added (video)
+- **GPU driver** (`kernel/gpu.c`) for the Bochs/QEMU/VirtualBox VBE display: video memory size detection, run-time mode setting (`video=WxH` on the kernel command line or `FBIOPUT_VSCREENINFO`), virtual screen + `FBIOPAN_DISPLAY` page flipping, `/dev/fb0` mmap covers all video memory; text console re-layouts on mode change. Fixed `FBIOGET_FSCREENINFO` writing 80 bytes into a 68-byte struct
+
 ### Changed
 - **initrd files are used in place (XIP)**: the rootfs is no longer copied into the kernel heap (copy on first write). The image now boots to a shell and runs Python with 128 MB RAM (minimum ~96 MB for a shell; 256 MB recommended for the X11 desktop); the low-RAM error message states the real requirement
 

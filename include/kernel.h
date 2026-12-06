@@ -145,6 +145,9 @@ void fb_disable(void);
 void nic_mmio_hints(void);
 void console_size(int *r,int *c,int *w,int *h);
 extern struct fbinfo fbi;
+int gpu_present(void); uint32_t gpu_vram(void); uint32_t gpu_virtual_height(void); uint32_t gpu_yoffset(void);
+int gpu_set_mode(uint32_t w, uint32_t h, uint32_t vh); int gpu_pan(uint32_t y); void gpu_init(const char *cmdline);
+void console_mode_changed(void);
 #define PCI_MAX 96
 struct pcidev { uint8_t bus,dev,fn,hdr,irq; uint16_t vid,did; uint32_t cls; uint32_t bar[6]; };
 extern struct pcidev pci_devs[PCI_MAX]; extern int pci_ndevs;

@@ -108,7 +108,8 @@ static int32_t do_mmap(uint32_t addr, uint32_t len, int prot, int flags, int fd,
         current->g->mmap_top=va+len;
     }
     if (f && f->ino && f->ino->type==T_DEV && !strcmp(f->ino->name,"fb0")){
-        for (uint32_t o=0;o<len && o<fbi.pitch*fbi.height;o+=PAGE_SIZE) vmm_map(current->pd,va+o,fbi.phys+o,PTE_W|PTE_U|PTE_NOFREE|fb_pte_flags);
+        uint32_t fbmax=gpu_present()?gpu_vram():fbi.pitch*fbi.height;
+        for (uint32_t o=0;o<len && o<fbmax;o+=PAGE_SIZE) vmm_map(current->pd,va+o,fbi.phys+o,PTE_W|PTE_U|PTE_NOFREE|fb_pte_flags);
         return (int32_t)va;
     }
     if (vmm_alloc_range(current->pd,va,len)) return -ENOMEM;
@@ -453,7 +454,7 @@ void syscall_dispatch(struct regs *r){
     case 1030: {
         if (!fbi.phys){ ret=-ENOSYS; break; }
         if (!uptr_ok((void*)a,sizeof fbi)){ ret=-EFAULT; break; }
-        uint32_t sz=fbi.pitch*fbi.height;
+        uint32_t sz=gpu_present()?gpu_vram():fbi.pitch*fbi.height;
         for (uint32_t o=0;o<sz;o+=PAGE_SIZE) vmm_map(current->pd,USER_FB_BASE+o,fbi.phys+o,PTE_W|PTE_U|PTE_NOFREE|fb_pte_flags);
         memcpy((void*)a,&fbi,sizeof fbi); ret=(int)USER_FB_BASE; break; }
     default:
