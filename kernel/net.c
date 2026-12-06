@@ -398,8 +398,7 @@ static void eth_input(const uint8_t *f, int len){
 }
 static void rx_cb(const uint8_t *f, int len){ rx_packets++; rx_bytes+=len; eth_input(f,len); }
 static void nic_poll(void){
-    if (!nic_ok) return;
-    nic_rx_poll(rx_cb);
+    if (nic_ok) nic_rx_poll(rx_cb);
     while (lo_head){ struct pkt *k=lo_head; lo_head=k->next; if(!lo_head) lo_tail=NULL; ip_input(k->data,k->len,1); kfree(k); }
 }
 static void net_thread(void){

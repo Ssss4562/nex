@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+- Loopback TCP/UDP did not work when no NIC was present (loopback queue was only drained with a NIC); generic `FIONBIO`/`FIOCLEX`/`FIONCLEX` ioctls on every file type (Python `os.set_blocking` failed on pipes, which stalled asyncio subprocesses). Python asyncio (subprocess, TCP, executor, threads) now passes `tests/python-asyncio.py`
+
 ### Added
 - **epoll** (`kernel/epoll.c`): `epoll_create/create1/ctl/wait/pwait/pwait2` (level/edge/oneshot, nested, auto-removal on last close) and **eventfd/eventfd2**; Python `asyncio` now uses `EpollSelector`
 - **Threads**: `clone` with `CLONE_VM|CLONE_THREAD` (shared address space, fd table, signal actions, cwd, brk/mmap via `struct grp`), `CLONE_SETTLS`, `set_tid_address`/`CLONE_CHILD_CLEARTID`, `gettid`, `tkill`/`tgkill`, `exit` vs `exit_group`, process-directed signals picked per thread, `execve` in a threaded process; **futex** (`kernel/futex.c`: WAIT/WAKE/REQUEUE/CMP_REQUEUE/WAKE_OP/*_BITSET, 32- and 64-bit timeouts). musl pthreads (mutex, cond, join, detach, cancel, TLS, semaphores) pass `tests/run-qemu.sh`; NTASK raised to 128

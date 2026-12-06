@@ -271,6 +271,10 @@ void syscall_dispatch(struct regs *r){
         if (a>current->g->brk) current->g->brk=(a+0xFFF)&~0xFFFu;
         ret=(int)a; break; }
     case 54: { struct file *f=getf(a); if(!f){ret=-EBADF;break;}
+        /* generic descriptor ioctls, valid on every file type */
+        if (b==0x5421){ int v=0; if(!uptr_ok((void*)c,4)){ret=-EFAULT;break;} v=*(int*)c; if(v) f->flags|=O_NONBLOCK; else f->flags&=~O_NONBLOCK; ret=0; break; }  /* FIONBIO */
+        if (b==0x5451){ current->g->cloexec|=1ull<<a; ret=0; break; }                                                                                                   /* FIOCLEX */
+        if (b==0x5450){ current->g->cloexec&=~(1ull<<a); ret=0; break; }                                                                                                /* FIONCLEX */
         if (!f->ops||!f->ops->ioctl){ret=-ENOTTY;break;} ret=f->ops->ioctl(f,b,c); break; }
     case 55: case 221: { struct file *f=getf(a); if(!f){ret=-EBADF;break;}
         switch (b){
