@@ -3,7 +3,7 @@ daemon:x:1:
 tty:x:5:
 disk:x:6:
 uucp:x:10:
-wheel:x:10:root
+wheel:x:998:root
 audio:x:29:
 video:x:44:
 users:x:100:

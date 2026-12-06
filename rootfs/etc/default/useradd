@@ -1,0 +1,7 @@
+# Defaults for useradd(8). Read by /usr/sbin/useradd on Nex.
+GROUP=100
+HOME=/home
+SHELL=/bin/sh
+SKEL=/etc/skel
+CREATE_HOME=yes
+CREATE_MAIL_SPOOL=no

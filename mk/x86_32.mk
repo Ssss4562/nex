@@ -57,6 +57,8 @@ $(UBIN)/nettest: user/musl/nettest.c
 	@mkdir -p $(UBIN); $(MUSLCC) -o $@ $<
 $(UBIN)/memtest: user/musl/memtest.c
 	@mkdir -p $(UBIN); $(MUSLCC) -o $@ $<
+$(UBIN)/usertool: user/musl/usertool.c
+	@mkdir -p $(UBIN); $(MUSLCC) -o $@ $<
 XCLIENTS=xterm xedit
 ifneq ($(CONFIG_PKG_XCLOCK),y)
 XCLIENTS+=xclock
@@ -140,10 +142,12 @@ build/debug/%: tools/debug/%.c
 
 # the initrd contents depend on the package selection
 build/initrd.img: .config
-build/initrd.img: $(PKG_DEPS) $(USERBINS) $(shell find rootfs -type f) tools/mkinitrd.py third_party/busybox/busybox third_party/mksh/mksh third_party/openrc/sbin/openrc tools/bbinstall.py tools/mkrunlevels.sh
+build/initrd.img: $(PKG_DEPS) $(USERBINS) $(UBIN)/usertool $(shell find rootfs -type f) tools/mkinitrd.py third_party/busybox/busybox third_party/mksh/mksh third_party/openrc/sbin/openrc tools/bbinstall.py tools/mkrunlevels.sh
 	rm -rf build/rootfs; mkdir -p build/rootfs/bin build/rootfs/sbin build/rootfs/usr/bin build/rootfs/usr/sbin build/rootfs/root build/rootfs/tmp
 	cp $(USERBINS) build/rootfs/bin/
 	cp $(UBIN)/nexinit build/rootfs/sbin/init
+	cp $(UBIN)/usertool build/rootfs/usr/sbin/usertool
+	for t in useradd usermod userdel groupadd groupmod groupdel chage; do ln -sf usertool build/rootfs/usr/sbin/$$t; done
 	cp -a third_party/openrc/. build/rootfs/
 	cp -a rootfs/. build/rootfs/
 	sh tools/mkrunlevels.sh build/rootfs
