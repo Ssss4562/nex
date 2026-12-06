@@ -221,7 +221,18 @@ void syscall_dispatch(struct regs *r){
     case 20: ret=current->tgid; break;
     case 224: ret=current->pid; break;
     case 64: ret=current->ppid; break;
-    case 328: ret=-ENOSYS; break;   /* eventfd2: not supported, callers fall back (silently) */
+    case 323: ret=sys_eventfd(a,0); break;
+    case 328: ret=sys_eventfd(a,(int)b); break;
+    case 254: ret=sys_epoll_create(0); break;
+    case 329: ret=sys_epoll_create((int)a); break;
+    case 255: ret=sys_epoll_ctl((int)a,(int)b,(int)c,d); break;
+    case 256: ret=sys_epoll_wait((int)a,b,(int)c,(int)d,0,0); break;
+    case 319: ret=sys_epoll_wait((int)a,b,(int)c,(int)d,e!=0,e); break;
+    case 441: { /* epoll_pwait2: timeout is a 64-bit timespec (NULL = forever) */
+        int ms=-1;
+        if (d){ if(!uptr_ok((void*)d,16)){ret=-EFAULT;break;} uint32_t *w=(uint32_t*)d; uint32_t sec=w[0], ns=w[2];
+            ms = (w[1]||(int32_t)sec<0 || sec>2000000) ? 2000000000 : (int)(sec*1000+(ns+999999)/1000000); }
+        ret=sys_epoll_wait((int)a,b,(int)c,ms,e!=0,e); break; }
     case 24: case 47: case 49: case 50: case 199: case 200: case 201: case 202: ret=0; break;
     case 208: case 210: case 213: case 214: case 215: case 216: case 138: case 139: case 75: ret=0; break;   /* setres[ug]id32 / set[ug]id32 / setfs[ug]id / setrlimit: single-user system, accept */
     case 191: { /* ugetrlimit(resource, struct rlimit {u32 cur,max}) */

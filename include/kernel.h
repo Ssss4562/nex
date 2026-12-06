@@ -308,6 +308,10 @@ int do_futex(uint32_t uaddr, int op, uint32_t val, uint32_t timeout, uint32_t ua
 int futex_wake_addr(uint32_t *pd, uint32_t addr, int count, uint32_t bits);
 int do_futex64(uint32_t uaddr, int op, uint32_t val, uint32_t timeout, uint32_t uaddr2, uint32_t val3, int ts64);
 int do_tgkill(int tgid, int tid, int sig);
+int sys_epoll_create(int flags);
+int sys_epoll_ctl(int epfd, int op, int fd, uint32_t uev);
+int sys_epoll_wait(int epfd, uint32_t uevents, int max, int timeout_ms, int have_mask, uint32_t umask);
+int sys_eventfd(uint32_t init, int flags);
 struct task *task_leader(int pid);
 void do_exit(int code) __attribute__((noreturn));
 void do_exit_sig(int sig) __attribute__((noreturn));

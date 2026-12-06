@@ -10,4 +10,4 @@ done
 make >/dev/null
 trap 'for p in $progs; do rm -f rootfs/usr/bin/t-$p; done' EXIT
 dd if=/dev/zero of=/tmp/nex-test-disk.img bs=1M count=8 2>/dev/null
-( sleep 22; for p in $progs; do echo "t-$p"; sleep 12; done; sleep 2 ) | timeout 300 qemu-system-i386 -kernel build/nex.bin -initrd build/initrd.img -m 512M -display none -serial stdio -nic none -drive file=/tmp/nex-test-disk.img,format=raw,if=ide | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | tr -d '\r' | grep -v "\[wd\]"
+( sleep 22; for p in $progs; do echo "t-$p"; sleep 12; done; sleep 2 ) | timeout ${QEMU_TIMEOUT:-$((30+12*$(echo $progs | wc -w)))} qemu-system-i386 -kernel build/nex.bin -initrd build/initrd.img -m 512M -display none -serial stdio -nic none -drive file=/tmp/nex-test-disk.img,format=raw,if=ide | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | tr -d '\r' | grep -v "\[wd\]"
