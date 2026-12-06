@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added (boot)
+- **UEFI boot**: `make iso` builds a hybrid BIOS+UEFI image (needs `grub-efi-amd64-bin`); Nex boots under OVMF. RAM size and holes now come from the memory map (UEFI GRUB reports only a 7 MB `mem_upper`), and the ACPI RSDP is found in ACPI reclaimable memory when the firmware does not provide it in the BIOS areas. `tests/uefi-boot.sh`
+
 ### Added (video)
 - **GPU driver** (`kernel/gpu.c`) for the Bochs/QEMU/VirtualBox VBE display: video memory size detection, run-time mode setting (`video=WxH` on the kernel command line or `FBIOPUT_VSCREENINFO`), virtual screen + `FBIOPAN_DISPLAY` page flipping, `/dev/fb0` mmap covers all video memory; text console re-layouts on mode change. Fixed `FBIOGET_FSCREENINFO` writing 80 bytes into a 68-byte struct
 

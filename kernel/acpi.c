@@ -12,6 +12,9 @@ static int ncpu_madt;
 
 static uint8_t sum8(const uint8_t *p,uint32_t n){ uint8_t s=0; while(n--) s+=*p++; return s; }
 
+/* UEFI firmware does not put the RSDP in the BIOS areas; with a UEFI-booted GRUB it lives in ACPI reclaimable/NVS memory. main.c hands us those ranges. */
+static uint32_t acpi_rng[16][2]; static int acpi_nrng;
+void acpi_add_range(uint32_t base, uint32_t len){ if (acpi_nrng<16 && len) { acpi_rng[acpi_nrng][0]=base; acpi_rng[acpi_nrng][1]=base+len; acpi_nrng++; } }
 static uint32_t find_rsdp(void){
     uint8_t b[20]; uint16_t ebda=0; phys_read(0x40E,&ebda,2);
     uint32_t ranges[2][2]={{(uint32_t)ebda<<4,((uint32_t)ebda<<4)+1024},{0xE0000,0x100000}};
@@ -22,6 +25,11 @@ static uint32_t find_rsdp(void){
             if (!memcmp(b,"RSD PTR ",8) && !sum8(b,20)) return a;
         }
     }
+    for (int r=0;r<acpi_nrng;r++)
+        for (uint32_t a=(acpi_rng[r][0]+15)&~15u;a+20<=acpi_rng[r][1];a+=16){
+            phys_read(a,b,20);
+            if (!memcmp(b,"RSD PTR ",8) && !sum8(b,20)) return a;
+        }
     return 0;
 }
 

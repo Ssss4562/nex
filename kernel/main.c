@@ -58,6 +58,7 @@ static void cpu_log(void){
         klogf("[cpu] features: %s\n",fl);
     }
 }
+void acpi_add_range(uint32_t base, uint32_t len);
 static const char *mm_type(uint32_t t){ return t==1?"usable":t==2?"reserved":t==3?"ACPI reclaimable":t==4?"ACPI NVS":t==5?"bad":"?"; }
 static void mbi_log(uint32_t magic, struct mbi *mbi){
     if (magic!=0x2BADB002){ klogf("[boot] not booted by a multiboot loader (magic %08x)\n",magic); return; }
@@ -82,6 +83,17 @@ void kmain(uint32_t magic, struct mbi *mbi){
     serial_init();
     uint32_t top=64u<<20;
     if (magic==0x2BADB002 && (mbi->flags&1)) top=0x100000+mbi->mem_upper*1024;
+    /* The memory map (BIOS e820 or the UEFI map as converted by GRUB) is authoritative: under UEFI "mem_upper" only covers the
+       first contiguous block (e.g. 7 MB), so take the end of the highest usable region below 4 GB instead. */
+    int have_map=0;
+    if (magic==0x2BADB002 && (mbi->flags&(1u<<6)) && mbi->mmap_len){
+        uint32_t p=mbi->mmap_addr, e=p+mbi->mmap_len, hi=0;
+        while (p<e){ struct mmap_ent *x=(struct mmap_ent*)p;
+            if (x->type==1 && !x->base_hi && !x->len_hi && x->base_lo+x->len_lo>x->base_lo && x->base_lo+x->len_lo>hi) hi=x->base_lo+x->len_lo;
+            else if (x->type==1 && !x->base_hi && !x->len_hi && x->base_lo+x->len_lo<x->base_lo) hi=0xFFFFF000u;
+            p+=x->size+4; }
+        if (hi>=0x400000u){ top=hi; have_map=1; }
+    }
     uint32_t fulltop=top;                            /* all RAM the loader reported (up to ~4 GB); only the first 1 GB is identity-mapped */
     if (top>0x40000000u) top=0x40000000u;
     gdt_init(); idt_init();
@@ -95,6 +107,14 @@ void kmain(uint32_t magic, struct mbi *mbi){
             p->bar[0]=pci_read(p->bus,p->dev,p->fn,0x10); break; } }
     }
     pmm_init(fulltop);
+    if (have_map){ uint32_t q=mbi->mmap_addr, qe=q+mbi->mmap_len; while (q<qe){ struct mmap_ent *x=(struct mmap_ent*)q; q+=x->size+4; if ((x->type==3||x->type==4) && !x->base_hi && !x->len_hi) acpi_add_range(x->base_lo,x->len_lo); } }
+    if (have_map){      /* holes between usable regions (firmware, ACPI, MMIO) must never be handed out */
+        uint32_t cur=0x100000, p=mbi->mmap_addr, e=p+mbi->mmap_len;
+        while (p<e){ struct mmap_ent *x=(struct mmap_ent*)p; p+=x->size+4;
+            if (x->type!=1 || x->base_hi || x->len_hi || x->base_lo<0x100000) continue;
+            if (x->base_lo>cur) pmm_reserve(cur,x->base_lo);
+            if (x->base_lo+x->len_lo>cur) cur=x->base_lo+x->len_lo; }
+    }
     pmm_reserve(0x100000,((uint32_t)&_kernel_end));
     uint32_t mstart=0, mend=0;
     if (magic==0x2BADB002 && (mbi->flags&8) && mbi->mods_count){
