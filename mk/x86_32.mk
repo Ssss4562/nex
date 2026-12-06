@@ -23,7 +23,7 @@ clean:
 	rm -rf build
 
 # ---------------- userland ----------------
-UCFLAGS=-Iinclude -m32 -std=gnu99 -O2 -Wall -Wno-unused-parameter -ffreestanding -fno-stack-protector -fno-pic -fno-pie -fcf-protection=none -fno-asynchronous-unwind-tables -fno-builtin -Iuser/lib
+UCFLAGS=-Iinclude -m32 -std=gnu99 -O2 -Wall -Wno-unused-parameter -ffreestanding -fno-stack-protector -fno-pic -fno-pie -fcf-protection=none -fno-asynchronous-unwind-tables -fno-builtin -mno-sse -mno-sse2 -mno-mmx -mfpmath=387 -Iuser/lib
 TOOLS=
 UBIN=build/ubin
 ULIB=build/user/libc.o build/user/crt0.o
@@ -48,7 +48,7 @@ $(UBIN)/%: build/user/tool_%.o $(ULIB)
 
 $(UBIN)/Xnex: build/user/xserver.o $(ULIB)
 	@mkdir -p $(UBIN); $(ULINK)
-MUSLCC=/opt/musl32/bin/musl-gcc -static -O2 -Wl,-Ttext-segment=0x40000000 -Wl,-z,norelro -fno-pie -no-pie
+MUSLCC=/opt/musl32/bin/musl-gcc -static -O2 -Wl,-Ttext-segment=0x40000000 -Wl,-z,norelro -fno-pie -no-pie -fcf-protection=none -mno-sse -mno-sse2 -mno-mmx -mfpmath=387 -fno-stack-protector
 $(UBIN)/musl-hello: user/musl/hello.c
 	@mkdir -p $(UBIN); $(MUSLCC) -o $@ $<
 $(UBIN)/nexinit: user/musl/nexinit.c
