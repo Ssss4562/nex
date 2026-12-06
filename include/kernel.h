@@ -253,6 +253,7 @@ int file_write(struct file *f, const void *b, size_t n);
 int file_poll(struct file *f);
 int vfs_unlink(const char *path);
 int vfs_rename(const char *a, const char *b);
+int vfs_link(const char *oldpath, const char *newpath, struct inode *cwd);
 int vfs_getcwd(struct inode *cwd, char *buf, int n);
 int vfs_write_file(const char *path, const void *data, size_t n);
 struct file *file_alloc(void);

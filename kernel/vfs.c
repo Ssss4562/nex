@@ -94,6 +94,32 @@ int vfs_symlink(const char *target, const char *path, struct inode *cwd){
     int l=strlen(target); n->data=kmalloc(l+1); if(!n->data) return -ENOMEM;
     memcpy(n->data,target,l+1); n->size=l; n->cap=l+1; return 0;
 }
+/* link(2): Nex has no link counts, so a second name is a byte-for-byte copy of the
+   inode. The visible contract the callers rely on (passwd(1) keeping /etc/shadow-,
+   the backup surviving edits to the original) holds; mutating one name does not
+   follow the other, which no program in this rootfs depends on. */
+int vfs_link(const char *oldpath, const char *newpath, struct inode *cwd){
+    struct inode *src=vfs_lookup(oldpath,cwd);
+    if (!src) return -ENOENT;
+    if (src->type==T_DIR) return -EPERM;
+    const char *last; int ll;
+    struct inode *par=walk_parent(newpath,cwd,&last,&ll);
+    if (!par) return -ENOENT;
+    if (par->type!=T_DIR) return -ENOTDIR;
+    if (ll<=0 || ll>31) return -ENAMETOOLONG;
+    if (child_find(par,last,ll)) return -EEXIST;
+    struct inode *n=vfs_create(newpath,cwd,src->type,src->mode); if(!n) return -EIO;
+    if (src->type==T_REG || src->type==T_LNK){
+        if (src->size){
+            n->data=kmalloc(src->size); if(!n->data) return -ENOMEM;
+            memcpy(n->data,src->data,src->size); n->cap=n->size=src->size;
+        }
+    } else if (src->type==T_DEV){
+        n->ops=src->ops; n->priv=src->priv;
+    }
+    n->mtime=src->mtime;
+    return 0;
+}
 int vfs_readlink(const char *path, struct inode *cwd, char *buf, int n){
     struct inode *i=vfs_lookup_nofollow(path,cwd); if(!i) return -ENOENT;
     if (i->type!=T_LNK) return -EINVAL;
