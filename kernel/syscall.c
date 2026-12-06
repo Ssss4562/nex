@@ -8,7 +8,8 @@ int net_socketcall(int call, uint32_t *args);
 int net_socketcall_k(int call, uint32_t *args);
 uint32_t boot_time;
 static char hostname_buf[65]="nex";
-int sys_trace=1;
+/* per-call log of unimplemented syscalls; flip to 1 when porting a new program */
+int sys_trace=0;
 extern int sys_trace;
 
 int uptr_ok(const void *p, uint32_t len){
@@ -236,8 +237,8 @@ void syscall_dispatch(struct regs *r){
         ret=sys_epoll_wait((int)a,b,(int)c,ms,e!=0,e); break; }
     case 24: case 47: case 49: case 50: case 199: case 200: case 201: case 202: ret=0; break;
     case 208: case 210: case 213: case 214: case 215: case 216: case 138: case 139: case 75: ret=0; break;   /* setres[ug]id32 / set[ug]id32 / setfs[ug]id / setrlimit: single-user system, accept */
-    case 206: { (void)a; (void)b; ret=0; break; }   /* setgroups: no supplementary groups on a single-user kernel */
-    case 205: { (void)b; (void)c; ret=0; break; }   /* getgroups: report an empty list */
+    case 206: ret=0; break;                 /* setgroups: no supplementary groups in a single-user system */
+    case 205: ret=0; break;                 /* getgroups: report none */
     case 191: { /* ugetrlimit(resource, struct rlimit {u32 cur,max}) */
         if (!uptr_ok((void*)b,8)) { ret=-EFAULT; break; }
         uint32_t *rl=(uint32_t*)b; rl[0]=rl[1]=(a==7)?1024u:0xFFFFFFFFu; ret=0; break; }
