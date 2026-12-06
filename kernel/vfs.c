@@ -7,7 +7,14 @@ static struct inode *inode_new(const char *name, int type, uint32_t mode){
     strncpy(n->name,name,31); n->type=type; n->mode=mode; n->mtime=unix_now();
     return n;
 }
-static void inode_free(struct inode *n){ if (n->data) kfree(n->data); kfree(n); }
+/* Files from the initrd are served straight out of the initrd memory ("borrowed": data != NULL, cap == 0). The first write or
+   truncate gives the inode its own heap copy, so the rootfs needs no second copy in RAM. */
+static void inode_free(struct inode *n){ if (n->data && n->cap) kfree(n->data); kfree(n); }
+static int inode_own(struct inode *i){
+    if (!i->data || i->cap) return 0;
+    uint32_t nc=i->size<256?256:i->size; uint8_t *nd=kmalloc(nc); if(!nd) return -ENOSPC;
+    memcpy(nd,i->data,i->size); i->data=nd; i->cap=nc; return 0;
+}
 static struct inode *child_find(struct inode *d, const char *name, int len){
     for (struct inode *c=d->child;c;c=c->next)
         if ((int)strlen(c->name)==len && !memcmp(c->name,name,len)) return c;
@@ -142,6 +149,7 @@ int file_write(struct file *f, const void *b, size_t n){
     struct inode *i=f->ino;
     if (f->flags&O_APPEND) f->pos=i->size;
     uint32_t end=f->pos+n;
+    if (inode_own(i)) return -ENOSPC;
     if (end>i->cap){
         uint32_t nc=i->cap?i->cap:256; while(nc<end) nc*=2;
         uint8_t *nd=krealloc(i->data,nc); if(!nd) return -ENOSPC;
@@ -155,6 +163,7 @@ int file_write(struct file *f, const void *b, size_t n){
 }
 int vfs_truncate(struct inode *i, uint32_t len){
     if (i->type!=T_REG) return -EINVAL;
+    if (inode_own(i)) return -ENOSPC;
     if (len>i->cap){
         uint32_t nc=i->cap?i->cap:256; while(nc<len) nc*=2;
         uint8_t *nd=krealloc(i->data,nc); if(!nd) return -ENOSPC; i->data=nd; i->cap=nc;
@@ -297,6 +306,12 @@ void vfs_init(void){
     proc_init();
 }
 
+static int vfs_write_file_xip(const char *path, const void *data, size_t n){
+    struct inode *i=vfs_lookup(path,NULL);
+    if (!i){ i=vfs_create(path,NULL,T_REG,0644); if(!i) return -1; }
+    if (n){ i->data=(uint8_t*)data; i->cap=0; i->size=n; }
+    return 0;
+}
 /* initrd: "NXRD" u32 count; {u32 pathlen, mode, size; path[pad4]; data[pad4]}* */
 void initrd_load(uint32_t start, uint32_t end){
     uint32_t *h=(uint32_t*)start;
@@ -307,7 +322,7 @@ void initrd_load(uint32_t start, uint32_t end){
         char path[160]; if (pl>159) pl=159; memcpy(path,p,pl); path[pl]=0; p+=(((uint32_t*)(p-12))[0]+3)&~3u;
         if ((mode&0xF000)==0x4000){ if(!vfs_lookup(path,NULL)){ struct inode *d=vfs_create(path,NULL,T_DIR,mode&07777); if(d) d->flags|=IF_BOOT; } }
         else if ((mode&0xF000)==0xA000){ char t[160]; uint32_t l=sz>159?159:sz; memcpy(t,p,l); t[l]=0; vfs_symlink(t,path,NULL); { struct inode *l=vfs_lookup_nofollow(path,NULL); if(l) l->flags|=IF_BOOT; } }
-        else { vfs_write_file(path,p,sz); struct inode *n=vfs_lookup(path,NULL); if(n){ n->mode=mode&07777; n->flags|=IF_BOOT; } files++; }
+        else { vfs_write_file_xip(path,p,sz); struct inode *n=vfs_lookup(path,NULL); if(n){ n->mode=mode&07777; n->flags|=IF_BOOT; } files++; }
         p+=(sz+3)&~3u;
     }
     klogf("[initrd] %d files loaded\n",files);

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed
+- **initrd files are used in place (XIP)**: the rootfs is no longer copied into the kernel heap (copy on first write). The image now boots to a shell and runs Python with 128 MB RAM (minimum ~96 MB for a shell; 256 MB recommended for the X11 desktop); the low-RAM error message states the real requirement
+
 ### Fixed
 - Loopback TCP/UDP did not work when no NIC was present (loopback queue was only drained with a NIC); generic `FIONBIO`/`FIOCLEX`/`FIONCLEX` ioctls on every file type (Python `os.set_blocking` failed on pipes, which stalled asyncio subprocesses). Python asyncio (subprocess, TCP, executor, threads) now passes `tests/python-asyncio.py`
 
