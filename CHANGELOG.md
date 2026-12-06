@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added (audio)
+- **Kernel software mixer** for `/dev/dsp` and `/dev/audio`: every open is an independent stream (own rate/format/channels), streams are summed with saturation into the DMA ring; **/dev/mixer** (OSS `SOUND_MIXER_VOLUME`/`PCM`) for master volume. Verified by recording QEMU HDA output (two simultaneous tones, half volume). HDA MMIO window is now mapped (fixes a page fault when the controller BAR lies outside the NIC window). `tests/audio-mix.c`
+
 ### Added (boot)
 - **UEFI boot**: `make iso` builds a hybrid BIOS+UEFI image (needs `grub-efi-amd64-bin`); Nex boots under OVMF. RAM size and holes now come from the memory map (UEFI GRUB reports only a 7 MB `mem_upper`), and the ACPI RSDP is found in ACPI reclaimable memory when the firmware does not provide it in the BIOS areas. `tests/uefi-boot.sh`
 

@@ -137,10 +137,8 @@ static int codec_setup(void){
 static uint32_t sbase;                            /* output stream descriptor register offset */
 static uint8_t *ring; static uint32_t *bdl;
 static int snd_ok, running;
-static uint32_t wpos, played, cleared, last_l;
+static uint32_t played, cleared, last_l;
 static void snd_alloc_ring(void){ if (!ring){ ring=(uint8_t*)pmm_alloc_range(RING/4096); memset(ring,0,RING); } }
-static uint32_t in_rate=48000, in_ch=2, in_fmt=0x10, acc;
-
 /* backend hooks: the HDA and AC'97 drivers only program the DMA engine; everything else is shared */
 static void (*be_start)(void), (*be_stop)(void);
 static uint32_t (*be_pos)(void);                                   /* current DMA position inside the ring, in bytes */
@@ -161,38 +159,55 @@ static void stream_stop(void){ if (snd_ok && be_stop) be_stop(); running=0; }
 static void stream_start(void){
     if (running) return;
     memset(ring,0,RING);
-    wpos=2048; played=0; cleared=0; last_l=0; acc=0;
+    played=0; cleared=0; last_l=0;
     be_start(); running=1;
 }
 static void sync_played(void){ uint32_t l=be_pos()&(RING-1); played+=(l-last_l)&(RING-1); last_l=l;
     while (cleared!=played){ ring[cleared&(RING-1)]=0; cleared++; } }          /* silence everything already played */
 
+/* ---------------- software mixer ----------------
+   Every open of /dev/dsp (or /dev/audio) is its own stream with its own format and write cursor. Streams are converted to
+   48 kHz S16 stereo and ADDED (saturating) into the shared DMA ring ahead of the play position; the ring behind the play
+   position is cleared, so silence is the identity of the sum. Master volume (0..100) is applied while mixing.            */
+struct dstream { uint32_t rate, ch, fmt, acc, wpos; int active; };
+static int nstreams; static int master_vol=100, pcm_vol=100;
+static struct dstream *dst(struct file *f){
+    struct dstream *d=f->priv;
+    if (!d){ d=kzalloc(sizeof *d); if (!d) return NULL; d->rate=48000; d->ch=2; d->fmt=0x10; f->priv=d; }
+    return d;
+}
+static inline int sat16(int v){ return v>32767?32767:v<-32768?-32768:v; }
+
 static int dsp_write(struct file *f, const void *buf, size_t n){
-    (void)f; if (!snd_ok) return -ENODEV;
+    if (!snd_ok) return -ENODEV;
     if (!uptr_ok(buf,(uint32_t)n)) return -EFAULT;
-    stream_start();
-    uint32_t bps=(in_fmt==0x08?1:2)*in_ch;                        /* bytes per input frame */
+    struct dstream *d=dst(f); if (!d) return -ENOMEM;
+    if (!d->active){ d->active=1; nstreams++; stream_start(); sync_played(); d->wpos=played+2048; d->acc=0; }
+    uint32_t bps=(d->fmt==0x08?1:2)*d->ch;                        /* bytes per input frame */
     const uint8_t *s=buf; size_t done=0;
     while (done+bps<=n){
         uint32_t frames=(uint32_t)((n-done)/bps); if (frames>256) frames=256;
-        uint32_t maxout=(frames*48000u/in_rate+2)*4;
+        uint32_t maxout=(frames*48000u/d->rate+2)*4;
         for (int tries=0;;tries++){
             sync_played();
-            if ((int32_t)(wpos-played)<512) wpos=played+2048;     /* underrun: resynchronise */
-            if (RING-(wpos-played) > maxout+1024) break;
+            if ((int32_t)(d->wpos-played)<512) d->wpos=played+2048;     /* underrun: resynchronise this stream */
+            if (RING-(d->wpos-played) > maxout+1024) break;
             if (tries>2000) return done?(int)done:-EIO;
             msleep(2);
         }
+        int gain=master_vol*pcm_vol*256/10000;                   /* 0..256 */
         for (uint32_t i=0;i<frames;i++,s+=bps){
             int l,r;
-            if (in_fmt==0x08){ l=((int)s[0]-128)<<8; r=in_ch==2?((int)s[1]-128)<<8:l; }
-            else { l=(int16_t)(s[0]|(s[1]<<8)); r=in_ch==2?(int16_t)(s[2]|(s[3]<<8)):l; }
-            acc+=48000;
-            while (acc>=in_rate){
-                acc-=in_rate;
-                uint32_t o=wpos&(RING-1);
-                ring[o]=(uint8_t)l; ring[o+1]=(uint8_t)(l>>8); ring[o+2]=(uint8_t)r; ring[o+3]=(uint8_t)(r>>8);
-                wpos+=4;
+            if (d->fmt==0x08){ l=((int)s[0]-128)<<8; r=d->ch==2?((int)s[1]-128)<<8:l; }
+            else { l=(int16_t)(s[0]|(s[1]<<8)); r=d->ch==2?(int16_t)(s[2]|(s[3]<<8)):l; }
+            l=l*gain>>8; r=r*gain>>8;
+            d->acc+=48000;
+            while (d->acc>=d->rate){
+                d->acc-=d->rate;
+                uint32_t o=d->wpos&(RING-1);
+                int ml=sat16((int16_t)(ring[o]|(ring[o+1]<<8))+l), mr=sat16((int16_t)(ring[o+2]|(ring[o+3]<<8))+r);
+                ring[o]=(uint8_t)ml; ring[o+1]=(uint8_t)(ml>>8); ring[o+2]=(uint8_t)mr; ring[o+3]=(uint8_t)(mr>>8);
+                d->wpos+=4;
             }
         }
         done+=(size_t)frames*bps;
@@ -200,19 +215,22 @@ static int dsp_write(struct file *f, const void *buf, size_t n){
     return (int)n;
 }
 static void dsp_close(struct file *f){
-    (void)f; if (!snd_ok || !running) return;
-    for (int i=0;i<600;i++){ sync_played(); if ((int32_t)(wpos-played)<=0) break; msleep(5); }     /* drain */
-    stream_stop();
+    struct dstream *d=f->priv; if (!d) return;
+    if (d->active && snd_ok){
+        for (int i=0;i<600;i++){ sync_played(); if ((int32_t)(d->wpos-played)<=0) break; msleep(5); }     /* drain this stream */
+        d->active=0; if (--nstreams==0) stream_stop();
+    }
+    kfree(d); f->priv=NULL;
 }
 static int dsp_read(struct file *f, void *b, size_t n){ (void)f;(void)b;(void)n; return 0; }
 static int dsp_ioctl(struct file *f, uint32_t c, uint32_t a){
-    (void)f; int *p=(int*)a;
+    int *p=(int*)a; struct dstream *d=dst(f); if (!d) return -ENOMEM;
     switch (c){
     case 0x5000: case 0x5001: case 0x5008: return 0;                                    /* RESET / SYNC / POST */
-    case 0xC0045002: if(!uptr_ok(p,4)) return -EFAULT; if (*p<4000) *p=4000; if (*p>96000) *p=96000; in_rate=(uint32_t)*p; return 0;       /* SPEED */
-    case 0xC0045003: if(!uptr_ok(p,4)) return -EFAULT; in_ch=*p?2:1; return 0;                                                         /* STEREO */
-    case 0xC0045006: if(!uptr_ok(p,4)) return -EFAULT; in_ch=*p>=2?2:1; *p=(int)in_ch; return 0;                                       /* CHANNELS */
-    case 0xC0045005: if(!uptr_ok(p,4)) return -EFAULT; in_fmt=(*p==0x08)?0x08:0x10; *p=(int)in_fmt; return 0;                          /* SETFMT: U8 / S16LE */
+    case 0xC0045002: if(!uptr_ok(p,4)) return -EFAULT; if (*p<4000) *p=4000; if (*p>96000) *p=96000; d->rate=(uint32_t)*p; return 0;       /* SPEED */
+    case 0xC0045003: if(!uptr_ok(p,4)) return -EFAULT; d->ch=*p?2:1; return 0;                                                         /* STEREO */
+    case 0xC0045006: if(!uptr_ok(p,4)) return -EFAULT; d->ch=*p>=2?2:1; *p=(int)d->ch; return 0;                                       /* CHANNELS */
+    case 0xC0045005: if(!uptr_ok(p,4)) return -EFAULT; d->fmt=(*p==0x08)?0x08:0x10; *p=(int)d->fmt; return 0;                          /* SETFMT: U8 / S16LE */
     case 0x8004500B: if(!uptr_ok(p,4)) return -EFAULT; *p=0x18; return 0;                                                              /* GETFMTS */
     case 0xC004500A: return 0;                                                                                                         /* SETFRAGMENT */
     case 0xC0045004: if(!uptr_ok(p,4)) return -EFAULT; *p=4096; return 0;                                                              /* GETBLKSIZE */
@@ -221,6 +239,21 @@ static int dsp_ioctl(struct file *f, uint32_t c, uint32_t a){
     return -ENOTTY;
 }
 static const struct fops dsp_ops={dsp_read,dsp_write,dsp_ioctl,NULL,dsp_close};
+
+/* /dev/mixer: OSS mixer subset (master "volume" and "pcm", both 0..100 per channel, stereo-identical) */
+static int mixer_ioctl(struct file *f, uint32_t c, uint32_t a){
+    (void)f; int *p=(int*)a;
+    switch (c){
+    case 0x80044DFE: case 0x80044DFD: case 0x80044DFB: if(!uptr_ok(p,4)) return -EFAULT; *p=(c==0x80044DFE)?((1<<0)|(1<<4)):(c==0x80044DFD?0:((1<<0)|(1<<4))); return 0;   /* DEVMASK / RECMASK / STEREODEVS */
+    case 0x80044DFC: if(!uptr_ok(p,4)) return -EFAULT; *p=0; return 0;                                                                                               /* CAPS */
+    case 0x80044D00: if(!uptr_ok(p,4)) return -EFAULT; *p=master_vol|(master_vol<<8); return 0;                                                                     /* READ_VOLUME */
+    case 0x80044D04: if(!uptr_ok(p,4)) return -EFAULT; *p=pcm_vol|(pcm_vol<<8); return 0;                                                                           /* READ_PCM */
+    case 0xC0044D00: case 0xC0044D04: { if(!uptr_ok(p,4)) return -EFAULT; int l=*p&0xFF, r=(*p>>8)&0xFF; if (l>100) l=100; if (r>100) r=100;
+        int v=(l+r)/2; if (c==0xC0044D00) master_vol=v; else pcm_vol=v; *p=v|(v<<8); return 0; }                                                                  /* WRITE_VOLUME / WRITE_PCM */
+    }
+    return -ENOTTY;
+}
+static const struct fops mixer_ops={dsp_read,NULL,mixer_ioctl,NULL,NULL};
 
 /* ---------------- controller bring-up ---------------- */
 static int hda_init(struct pcidev *p){
@@ -307,7 +340,7 @@ void audio_init(void){
         }
     }
     if (snd_ok){
-        vfs_mkdev("/dev/dsp",&dsp_ops,NULL); vfs_mkdev("/dev/audio",&dsp_ops,NULL);
-        klogf("[audio] /dev/dsp ready (S16LE/U8, mono/stereo, any rate; native 48 kHz stereo)\n");
+        vfs_mkdev("/dev/dsp",&dsp_ops,NULL); vfs_mkdev("/dev/audio",&dsp_ops,NULL); vfs_mkdev("/dev/mixer",&mixer_ops,NULL);
+        klogf("[audio] /dev/dsp ready: software mixer for any number of simultaneous streams (S16LE/U8, mono/stereo, any rate), /dev/mixer volume\n");
     } else klogf("[audio] no supported audio controller\n");
 }

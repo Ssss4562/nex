@@ -326,6 +326,7 @@ void nic_mmio_hints(void){        /* called before paging is set up: ask vmm_ini
 #if CONFIG_USB_EHCI
         if ((p->cls>>8)==0x0C0320 && p->hdr==0 && (p->bar[0]&~0xFu) && !(p->bar[0]&1)){ vmm_mmio_hint[k++]=p->bar[0]&~0xFu; continue; }   /* EHCI operational registers */
 #endif
+        if ((p->cls>>8)==0x040300 && p->hdr==0 && (p->bar[0]&~0xFu) && !(p->bar[0]&1)){ vmm_mmio_hint[k++]=p->bar[0]&~0xFu; continue; }   /* Intel HD Audio registers */
         if ((p->cls>>24)!=2 || !match(p->vid,p->did,&m)) continue;
         for (int b=0;b<6;b++){ uint32_t v=p->bar[b]; if (!v || (v&1)) continue;
             if (((v>>1)&3)==2){ if (b<5 && p->bar[b+1]) { b++; continue; } b++; }
