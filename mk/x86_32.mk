@@ -28,7 +28,7 @@ clean:
 	rm -rf build
 
 # ---------------- userland ----------------
-UCFLAGS=-Iinclude -m32 -std=gnu99 -O2 -Wall -Wno-unused-parameter -ffreestanding -fno-stack-protector -fno-pic -fno-pie -fcf-protection=none -fno-asynchronous-unwind-tables -fno-builtin -Iuser/lib
+UCFLAGS=-Iinclude -m32 -std=gnu99 -O2 -Wall -Wno-unused-parameter -ffreestanding -fno-stack-protector -fno-pic -fno-pie -fcf-protection=none -fno-asynchronous-unwind-tables -fno-builtin -mno-sse -mno-sse2 -mno-mmx -mfpmath=387 -Iuser/lib
 TOOLS=
 UBIN=build/ubin
 ULIB=build/user/libc.o build/user/crt0.o
@@ -53,12 +53,16 @@ $(UBIN)/%: build/user/tool_%.o $(ULIB)
 
 $(UBIN)/Xnex: build/user/xserver.o $(ULIB)
 	@mkdir -p $(UBIN); $(ULINK)
-MUSLCC=/opt/musl32/bin/musl-gcc -static -O2 -Wl,-Ttext-segment=0x40000000 -Wl,-z,norelro -fno-pie -no-pie
+MUSLCC=/opt/musl32/bin/musl-gcc -static -O2 -Wl,-Ttext-segment=0x40000000 -Wl,-z,norelro -fno-pie -no-pie -fcf-protection=none -mno-sse -mno-sse2 -mno-mmx -mfpmath=387 -fno-stack-protector
 $(UBIN)/musl-hello: user/musl/hello.c
 	@mkdir -p $(UBIN); $(MUSLCC) -o $@ $<
 $(UBIN)/nexinit: user/musl/nexinit.c
 	@mkdir -p $(UBIN); $(MUSLCC) -o $@ $<
 $(UBIN)/nettest: user/musl/nettest.c
+	@mkdir -p $(UBIN); $(MUSLCC) -o $@ $<
+$(UBIN)/memtest: user/musl/memtest.c
+	@mkdir -p $(UBIN); $(MUSLCC) -o $@ $<
+$(UBIN)/usertool: user/musl/usertool.c
 	@mkdir -p $(UBIN); $(MUSLCC) -o $@ $<
 XCLIENTS=xterm xedit
 ifneq ($(CONFIG_PKG_XCLOCK),y)
@@ -67,7 +71,7 @@ endif
 $(UBIN)/%: build/user/%.o $(ULIB)
 	@mkdir -p $(UBIN); $(ULINK)
 build/user/xterm.o build/user/xclock.o build/user/xedit.o: user/lib/xlib.h
-EXTRABINS=$(UBIN)/nexinit $(UBIN)/nettest $(UBIN)/musl-hello $(UBIN)/Xnex $(addprefix $(UBIN)/,$(XCLIENTS))
+EXTRABINS=$(UBIN)/nexinit $(UBIN)/nettest $(UBIN)/memtest $(UBIN)/musl-hello $(UBIN)/Xnex $(addprefix $(UBIN)/,$(XCLIENTS))
 USERBINS=$(UBIN)/init $(UBIN)/sh $(addprefix $(UBIN)/,$(TOOLS)) $(EXTRABINS)
 
 # ---- userland packages selected in Kconfig ----
@@ -142,11 +146,13 @@ build/debug/%: tools/debug/%.c
 	@mkdir -p build/debug; $(MUSLCC) -o $@ $<
 
 # the initrd contents depend on the package selection
-build/initrd.img: .config
-build/initrd.img: $(PKG_DEPS) $(USERBINS) $(shell find rootfs -type f) tools/mkinitrd.py third_party/busybox/busybox third_party/mksh/mksh third_party/openrc/sbin/openrc tools/bbinstall.py tools/mkrunlevels.sh
+build/initrd.img: .config rootfs-modes.txt
+build/initrd.img: $(PKG_DEPS) $(USERBINS) $(UBIN)/usertool $(shell find rootfs -type f) tools/mkinitrd.py third_party/busybox/busybox third_party/mksh/mksh third_party/openrc/sbin/openrc tools/bbinstall.py tools/mkrunlevels.sh
 	rm -rf build/rootfs; mkdir -p build/rootfs/bin build/rootfs/sbin build/rootfs/usr/bin build/rootfs/usr/sbin build/rootfs/root build/rootfs/tmp
 	cp $(USERBINS) build/rootfs/bin/
 	cp $(UBIN)/nexinit build/rootfs/sbin/init
+	cp $(UBIN)/usertool build/rootfs/usr/sbin/usertool
+	for t in useradd usermod userdel groupadd groupmod groupdel chage; do ln -sf usertool build/rootfs/usr/sbin/$$t; done
 	cp -a third_party/openrc/. build/rootfs/
 	cp -a rootfs/. build/rootfs/
 	sh tools/mkrunlevels.sh build/rootfs
@@ -157,7 +163,7 @@ build/initrd.img: $(PKG_DEPS) $(USERBINS) $(shell find rootfs -type f) tools/mki
 	mv build/rootfs/bin/sh build/rootfs/bin/nxsh; ln -s mksh build/rootfs/bin/sh; ln -s busybox build/rootfs/bin/ash
 	chmod +x build/rootfs/usr/bin/* 2>/dev/null || true
 	python3 tools/bbinstall.py third_party/busybox/applets.txt build/rootfs
-	python3 tools/mkinitrd.py build/rootfs $@
+	python3 tools/mkinitrd.py build/rootfs $@ rootfs-modes.txt
 
 all: build/initrd.img
 

@@ -1,0 +1,6 @@
+# ~/.mkshrc - interactive settings for ksh/mksh
+PS1='${USER:-root}@${HOSTNAME:-nex}:${PWD} $ '
+export PS1
+alias ls='ls -F'
+alias ll='ls -l'
+alias la='ls -la'

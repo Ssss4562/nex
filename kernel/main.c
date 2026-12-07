@@ -205,9 +205,10 @@ void kmain(uint32_t magic, struct mbi *mbi){
     klogf("[boot] enabling interrupts, starting /sbin/init\n");
     asm volatile("sti");
 #if CONFIG_LAPIC_TIMER_FALLBACK
-    if (irq0_alive(400)) klogf("[irq] 8259/PIT timer interrupts OK (%u ticks so far)\n",ticks);
-    else {
-        klogf("[irq] WARNING: no timer interrupt from the 8259/PIT within 400 ms - legacy IRQ routing differs on this machine\n");
+    /* quiet on success: a working PIT tick is the expected case, and the probe can
+       still be waiting when the shell prompt is already up */
+    if (!irq0_alive(300)) {
+        klogf("[irq] WARNING: no timer interrupt from the 8259/PIT within 300 ms - legacy IRQ routing differs on this machine\n");
         if (!lapic_present()) klogf("[irq] FATAL: no Local APIC either - no tick source, the system cannot schedule\n");
         else {
             int r=lapic_timer_start(100);
@@ -217,8 +218,19 @@ void kmain(uint32_t magic, struct mbi *mbi){
     }
 #endif
 #if CONFIG_BOOT_TRACE
-    { uint32_t next=ticks+200; int n=0;
-      for (;;){ asm volatile("hlt"); if (n<3 && ticks>=next){ n++; next+=200; klogf("[wd] idle loop alive, ticks %u\n",ticks); sched_dump(); } } }
+    /* Idle watchdog: stays quiet while the timer advances, and dumps the task table
+       once per stall if the tick stops moving while the CPU still takes interrupts. */
+    { uint32_t last=ticks; int silent=0;
+      for (;;){
+          asm volatile("hlt");
+          if (ticks!=last){ last=ticks; silent=0; continue; }
+          if (++silent==4000){
+              klogf("[wd] idle loop alive but ticks stuck at %u\n",ticks);
+              sched_dump();
+              silent=0;
+          }
+      }
+    }
 #else
     for (;;) asm volatile("hlt");
 #endif

@@ -65,10 +65,10 @@ static void put_bytes(struct snap_ctx *c, const void *d, uint32_t n){
 }
 static void snap_cb(const char *path, struct inode *n, void *vctx){
     struct snap_ctx *c=vctx; uint32_t pl=strlen(path);
-    if (!n){ put32(c,pl); put32(c,0xFFFF0000u); put32(c,0); put_bytes(c,path,pl); c->count++; return; }
+    if (!n){ put32(c,pl); put32(c,0xFFFF0000u); put32(c,0); put32(c,0); put_bytes(c,path,pl); c->count++; return; }
     uint32_t mode=n->mode&07777, sz=0;
     if (n->type==T_DIR) mode|=0x4000; else if (n->type==T_LNK){ mode|=0xA000; sz=n->size; } else { mode|=0x8000; sz=n->size; }
-    put32(c,pl); put32(c,mode); put32(c,sz); put_bytes(c,path,pl);
+    put32(c,pl); put32(c,mode); put32(c,sz); put32(c,(n->uid<<16)|(n->gid&0xFFFF)); put_bytes(c,path,pl);       /* v2 record: + owner word */
     if (sz) put_bytes(c,n->data,sz);
     c->count++;
 }
@@ -82,7 +82,7 @@ int snapshot_write(void){
     uint32_t sectors=(c.len+511)/512;
     memset(c.buf+c.len,0,sectors*512-c.len);
     int r=ata_rw(1,sectors,c.buf,1);
-    uint8_t hdr[512]; memset(hdr,0,512); memcpy(hdr,"NXSN",4);
+    uint8_t hdr[512]; memset(hdr,0,512); memcpy(hdr,"NXS2",4);
     *(uint32_t*)(hdr+4)=c.len; *(uint32_t*)(hdr+8)=cksum(c.buf,c.len); *(uint32_t*)(hdr+12)=c.count;
     if (r==0) r=ata_rw(0,1,hdr,1);
     klogf("[snapshot] saved %u changes (%u KB) to disk: %s\n",c.count,c.len/1024,r==0?"ok":"FAILED");
@@ -90,16 +90,16 @@ int snapshot_write(void){
 }
 void snapshot_restore(void){
     if (!disk_ok) return;
-    uint8_t hdr[512]; if (ata_rw(0,1,hdr,0)<0 || memcmp(hdr,"NXSN",4)) { klogf("[snapshot] no saved state on disk\n"); return; }
+    uint8_t hdr[512]; if (ata_rw(0,1,hdr,0)<0 || (memcmp(hdr,"NXSN",4) && memcmp(hdr,"NXS2",4))) { klogf("[snapshot] no saved state on disk\n"); return; }
     uint32_t len=*(uint32_t*)(hdr+4), sum=*(uint32_t*)(hdr+8), cnt=*(uint32_t*)(hdr+12);
     if (!len || len>(48u<<20) || len/512>disk_sectors){ return; }
     uint32_t sectors=(len+511)/512; uint8_t *buf=kmalloc(sectors*512); if(!buf) return;
     if (ata_rw(1,sectors,buf,0)<0 || cksum(buf,len)!=sum){ klogf("[snapshot] corrupt, ignored\n"); kfree(buf); return; }
-    uint8_t *p=buf; uint32_t applied=0;
-    for (uint32_t i=0;i<cnt && (uint32_t)(p-buf)+12<=len;i++){
-        uint32_t pl=((uint32_t*)p)[0], mode=((uint32_t*)p)[1], sz=((uint32_t*)p)[2]; p+=12;
+    uint8_t *p=buf; uint32_t applied=0; int v2=!memcmp(hdr,"NXS2",4), hl=v2?16:12;
+    for (uint32_t i=0;i<cnt && (uint32_t)(p-buf)+hl<=len;i++){
+        uint32_t pl=((uint32_t*)p)[0], mode=((uint32_t*)p)[1], sz=((uint32_t*)p)[2], own=v2?((uint32_t*)p)[3]:0; p+=hl;
         char path[200]; if (pl>199) break; memcpy(path,p,pl); path[pl]=0; p+=(pl+3)&~3u;
-        vfs_apply_record(path,mode,p,sz); p+=(sz+3)&~3u; applied++;
+        vfs_apply_record(path,mode,own>>16,own&0xFFFF,p,sz); p+=(sz+3)&~3u; applied++;
     }
     kfree(buf);
     klogf("[snapshot] restored %u changes from disk\n",applied);

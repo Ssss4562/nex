@@ -5,6 +5,7 @@ static struct inode *root;
 static struct inode *inode_new(const char *name, int type, uint32_t mode){
     struct inode *n=kzalloc(sizeof *n); if(!n) return NULL;
     strncpy(n->name,name,31); n->type=type; n->mode=mode; n->mtime=unix_now();
+    if (current){ n->uid=current->g->euid; n->gid=current->g->egid; }          /* the creator owns it (root while booting) */
     return n;
 }
 /* Files from the initrd are served straight out of the initrd memory ("borrowed": data != NULL, cap == 0). The first write or
@@ -43,6 +44,7 @@ static struct inode *lookup_from(struct inode *start, const char *path, int foll
         if (len==1 && s[0]=='.'){ p=q; continue; }
         if (len==2 && s[0]=='.' && s[1]=='.'){ if(cur->parent) cur=cur->parent; p=q; continue; }
         if (cur->type!=T_DIR) return NULL;
+        if (current && current->g->euid && vfs_access(cur,1)) return NULL;       /* no search permission on this directory */
         struct inode *c=child_find(cur,s,len);
         if (!c) return NULL;
         if (c->type==T_LNK && (!is_last || follow_last || *p=='/')){
@@ -82,7 +84,9 @@ struct inode *vfs_create(const char *path, struct inode *cwd, int type, uint32_t
     if (child_find(par,last,ll)) return NULL;
     char nm[32]; memcpy(nm,last,ll); nm[ll]=0;
     if (!strcmp(nm,".")||!strcmp(nm,"..")) return NULL;
+    if (vfs_access(par,3)) return NULL;                                        /* need write + search on the directory */
     struct inode *n=inode_new(nm,type,mode); if(!n) return NULL;
+    if (par->mode&S_ISGID){ n->gid=par->gid; if (type==T_DIR) n->mode|=S_ISGID; }   /* setgid directories pass their group on */
     link_child(par,n); return n;
 }
 struct inode *vfs_mkdev(const char *path, const struct fops *ops, void *priv){
@@ -93,6 +97,32 @@ int vfs_symlink(const char *target, const char *path, struct inode *cwd){
     struct inode *n=vfs_create(path,cwd,T_LNK,0777); if(!n) return -EEXIST;
     int l=strlen(target); n->data=kmalloc(l+1); if(!n->data) return -ENOMEM;
     memcpy(n->data,target,l+1); n->size=l; n->cap=l+1; return 0;
+}
+/* link(2): Nex has no link counts, so a second name is a byte-for-byte copy of the
+   inode. The visible contract the callers rely on (passwd(1) keeping /etc/shadow-,
+   the backup surviving edits to the original) holds; mutating one name does not
+   follow the other, which no program in this rootfs depends on. */
+int vfs_link(const char *oldpath, const char *newpath, struct inode *cwd){
+    struct inode *src=vfs_lookup(oldpath,cwd);
+    if (!src) return -ENOENT;
+    if (src->type==T_DIR) return -EPERM;
+    const char *last; int ll;
+    struct inode *par=walk_parent(newpath,cwd,&last,&ll);
+    if (!par) return -ENOENT;
+    if (par->type!=T_DIR) return -ENOTDIR;
+    if (ll<=0 || ll>31) return -ENAMETOOLONG;
+    if (child_find(par,last,ll)) return -EEXIST;
+    struct inode *n=vfs_create(newpath,cwd,src->type,src->mode); if(!n) return -EIO;
+    if (src->type==T_REG || src->type==T_LNK){
+        if (src->size){
+            n->data=kmalloc(src->size); if(!n->data) return -ENOMEM;
+            memcpy(n->data,src->data,src->size); n->cap=n->size=src->size;
+        }
+    } else if (src->type==T_DEV){
+        n->ops=src->ops; n->priv=src->priv;
+    }
+    n->mtime=src->mtime;
+    return 0;
 }
 int vfs_readlink(const char *path, struct inode *cwd, char *buf, int n){
     struct inode *i=vfs_lookup_nofollow(path,cwd); if(!i) return -ENOENT;
@@ -112,12 +142,17 @@ void file_put(struct file *f){
     kfree(f);
 }
 int vfs_open_at(struct inode *cwd, const char *path, int flags, int mode, struct file **out){
-    struct inode *n=vfs_lookup(path,cwd);
+    struct inode *n=vfs_lookup(path,cwd); int created=0;
     if (n && (flags&O_CREAT) && (flags&0x80)) return -EEXIST;
     if (!n){
         if (!(flags&O_CREAT)) return -ENOENT;
         n=vfs_create(path,cwd,T_REG,mode&~(current?current->g->umask:022)&07777);
-        if (!n) return -ENOENT;
+        if (!n){ const char *l; int ll; struct inode *par=walk_parent(path,cwd,&l,&ll); return (par && par->type==T_DIR && vfs_access(par,3))?-EACCES:-ENOENT; }
+        created=1;
+    }
+    if (!created && !(flags&0x200000 /*O_PATH*/)){
+        int want=((flags&3)==O_RDONLY)?4:((flags&3)==O_WRONLY)?2:6; if (flags&O_TRUNC) want|=2;
+        if (vfs_access(n,want)) return -EACCES;
     }
     if (n->type==T_SOCK) return -ENXIO;
     if ((flags&0x10000) && n->type!=T_DIR) return -ENOTDIR;
@@ -180,6 +215,8 @@ int vfs_unlink(const char *path){
     if (!n) return -ENOENT;
     if (n==root || !n->parent) return -EPERM;
     if (n->type==T_DIR && n->child) return -ENOTEMPTY;
+    if (vfs_access(n->parent,3)) return -EACCES;
+    if (!vfs_sticky_ok(n->parent,n)) return -EPERM;
     vfs_record_whiteout(n);
     unlink_child(n);
     if (n->nopen>0) n->unlinked=1; else inode_free(n);
@@ -194,6 +231,8 @@ int vfs_rename(const char *a, const char *b){
     else { np=walk_parent(b,cwd,&last,&ll); }
     if (!np || np->type!=T_DIR || ll==0 || ll>31) return -ENOENT;
     if (dst && dst==n) return 0;
+    if (vfs_access(n->parent,3) || vfs_access(np,3)) return -EACCES;
+    if (!vfs_sticky_ok(n->parent,n) || (dst && !vfs_sticky_ok(np,dst))) return -EPERM;
     if (dst && !(dst->type==T_DIR && n->type!=T_DIR)){ int r=vfs_unlink(b); if(r) return r; }
     vfs_record_whiteout(n);
     unlink_child(n);
@@ -239,7 +278,7 @@ void vfs_fill_stat64(struct inode *n, uint8_t *o){
     switch (n->type){ case T_REG: mode|=S_IFREG; break; case T_DIR: mode|=S_IFDIR; break; case T_DEV: mode|=S_IFCHR; break;
         case T_SOCK: mode|=S_IFSOCK; break; case T_LNK: mode|=S_IFLNK; break; }
     uint32_t ino=(uint32_t)n>>4;
-    *(uint32_t*)(o+12)=ino; *(uint32_t*)(o+16)=mode; *(uint32_t*)(o+20)=1;
+    *(uint32_t*)(o+12)=ino; *(uint32_t*)(o+16)=mode; *(uint32_t*)(o+20)=1; *(uint32_t*)(o+24)=n->uid; *(uint32_t*)(o+28)=n->gid;
     if (n->type==T_DEV){
         uint32_t rd = !strcmp(n->name,"console")?(5<<8|1) : !strcmp(n->name,"tty")?(5<<8|0) : !strcmp(n->name,"null")?(1<<8|3) :
                       !strcmp(n->name,"zero")?(1<<8|5) : !strcmp(n->name,"urandom")?(1<<8|9) : !strcmp(n->name,"fb0")?(29<<8) : (10<<8|1);
@@ -285,13 +324,14 @@ void vfs_walk_snapshot(void (*cb)(const char*,struct inode*,void*), void *ctx){
     for (int i=0;i<nwhite;i++){ struct inode *fake=NULL; (void)fake; cb(whiteouts[i],NULL,ctx); }
     walk_snap(root,"/",cb,ctx);
 }
-int vfs_apply_record(const char *path, uint32_t mode, const uint8_t *data, uint32_t sz){
+int vfs_apply_record(const char *path, uint32_t mode, uint32_t uid, uint32_t gid, const uint8_t *data, uint32_t sz){
     struct inode *ex=vfs_lookup_nofollow(path,NULL);
     if (mode==0xFFFF0000u){ if (ex && ex->parent){ unlink_child(ex); if (ex->nopen>0) ex->unlinked=1; else inode_free(ex); } return 0; }
-    if ((mode&0xF000)==0x4000){ if(!ex){ struct inode *d=vfs_create(path,NULL,T_DIR,mode&07777); (void)d; } return 0; }
+    if ((mode&0xF000)==0x4000){ if(!ex){ ex=vfs_create(path,NULL,T_DIR,mode&07777); } if (ex){ ex->mode=(ex->mode&~07777u)|(mode&07777); ex->uid=uid; ex->gid=gid; } return 0; }
     if (ex && ex->type!=T_DIR){ unlink_child(ex); if (ex->nopen>0) ex->unlinked=1; else inode_free(ex); }
-    if ((mode&0xF000)==0xA000){ char t[160]; uint32_t l=sz>159?159:sz; memcpy(t,data,l); t[l]=0; return vfs_symlink(t,path,NULL); }
+    if ((mode&0xF000)==0xA000){ char t[160]; uint32_t l=sz>159?159:sz; memcpy(t,data,l); t[l]=0; int r=vfs_symlink(t,path,NULL); struct inode *sl=vfs_lookup_nofollow(path,NULL); if (!r && sl){ sl->uid=uid; sl->gid=gid; } return r; }
     struct inode *n=vfs_create(path,NULL,T_REG,mode&07777); if(!n) return -1;
+    n->uid=uid; n->gid=gid;
     if (sz){ n->data=kmalloc(sz); if(!n->data) return -1; memcpy(n->data,data,sz); n->cap=n->size=sz; }
     return 0;
 }
@@ -300,8 +340,13 @@ void devices_register(void);
 void vfs_init(void){
     root=inode_new("/",T_DIR,0755);
     static const char *dirs[]={"/dev","/bin","/sbin","/etc","/tmp","/root","/usr","/home","/var","/run","/proc","/sys","/mnt","/lib",
-                               "/tmp/.X11-unix","/var/log","/var/lib","/var/run"};
+                               "/tmp/.X11-unix","/var/log","/var/lib","/var/run","/var/tmp","/var/mail"};
     for (unsigned i=0;i<sizeof dirs/sizeof *dirs;i++) vfs_create(dirs[i],NULL,T_DIR,0755);
+    { struct inode *d;
+      if ((d=vfs_lookup("/tmp",NULL))) d->mode=01777;                 /* world-writable with the sticky bit */
+      if ((d=vfs_lookup("/tmp/.X11-unix",NULL))) d->mode=01777;
+      if ((d=vfs_lookup("/var/tmp",NULL))) d->mode=01777;
+      if ((d=vfs_lookup("/root",NULL))) d->mode=0700; }
     devices_register();
     proc_init();
 }

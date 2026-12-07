@@ -88,9 +88,9 @@ void proc_refresh(void){
     for (int i=1;i<NTASK;i++){
         struct task *t=tasks[i]; if(!t || t->state==T_UNUSED) continue;
         char nm[16]; ksnprintf(nm,sizeof nm,"%d",t->pid);
-        int have=0; for (struct inode *c=proc_root->child;c;c=c->next) if (!strcmp(c->name,nm)){ have=1; break; }
+        int have=0; for (struct inode *c=proc_root->child;c;c=c->next) if (!strcmp(c->name,nm)){ have=1; c->uid=t->g->euid; c->gid=t->g->egid; break; }
         if (!have){
-            struct inode *d=mk(proc_root,nm,T_DIR,NULL,(void*)t->pid);
+            struct inode *d=mk(proc_root,nm,T_DIR,NULL,(void*)t->pid); if (d){ d->uid=t->g->euid; d->gid=t->g->egid; }
             mk(d,"stat",T_REG,&ops_pstat,(void*)t->pid); mk(d,"cmdline",T_REG,&ops_pcmd,(void*)t->pid); mk(d,"comm",T_REG,&ops_pcmd,(void*)t->pid);
         }
     }

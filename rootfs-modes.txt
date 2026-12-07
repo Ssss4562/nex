@@ -1,0 +1,5 @@
+# Permissions applied when the initrd is packed (git only keeps 644/755). path  octal-mode
+/bin/busybox        4755    # setuid root: su, passwd, login keep root, every other applet drops to the real user (needs CONFIG_FEATURE_SUID)
+/etc/shadow         0600
+/etc/gshadow        0600
+/usr/sbin/usertool  0755

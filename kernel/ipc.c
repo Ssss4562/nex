@@ -3,7 +3,14 @@
 extern int poll_chan;
 
 /* ---- byte queue shared by pipes and sockets ---- */
-struct bq { uint8_t buf[4096]; uint32_t rd, cnt; int readers, writers; };
+struct bq { uint8_t *buf; uint32_t cap, rd, cnt; int readers, writers; };
+#define PIPE_CAP 4096
+#define SOCK_CAP 262144
+static struct bq *bq_init(struct bq *q, uint32_t cap){
+    q->buf=kzalloc(cap); if(!q->buf) return NULL;
+    q->cap=cap; q->rd=q->cnt=0; return q;
+}
+static void bq_free(struct bq *q){ if(q->buf) kfree(q->buf); q->buf=NULL; }
 
 static int bq_read(struct bq *q, void *b, size_t n, int nonblock){
     uint32_t fl=irq_save();
@@ -14,21 +21,24 @@ static int bq_read(struct bq *q, void *b, size_t n, int nonblock){
         sleep_on(q);
     }
     uint8_t *o=b; size_t k=0;
-    while (k<n && q->cnt){ o[k++]=q->buf[q->rd]; q->rd=(q->rd+1)%4096; q->cnt--; }
+    while (k<n && q->cnt){ o[k++]=q->buf[q->rd]; q->rd=(q->rd+1)%q->cap; q->cnt--; }
     irq_restore(fl); wakeup(q); return (int)k;
 }
 static int bq_write(struct bq *q, const void *b, size_t n, int nonblock){
     const uint8_t *s=b; size_t k=0;
     while (k<n){
         uint32_t fl=irq_save();
-        while (q->cnt==4096){
+        while (q->cnt==q->cap){
             if (q->readers==0){ irq_restore(fl); return -EPIPE; }
-            if (nonblock){ irq_restore(fl); return k ? (int)k : -11; }
+            /* A non-blocking write that already moved bytes keeps waiting: X clients and the
+               X server both abort the connection when one reply goes out in pieces. Only a
+               write that cannot start at all reports EAGAIN. */
+            if (nonblock && k==0){ irq_restore(fl); return -11; }
             if (current->killed){ irq_restore(fl); return -EINTR; }
             sleep_on(q);
         }
         if (q->readers==0){ irq_restore(fl); return -EPIPE; }
-        while (k<n && q->cnt<4096){ q->buf[(q->rd+q->cnt)%4096]=s[k++]; q->cnt++; }
+        while (k<n && q->cnt<q->cap){ q->buf[(q->rd+q->cnt)%q->cap]=s[k++]; q->cnt++; }
         irq_restore(fl); wakeup(q);
     }
     return (int)n;
@@ -40,18 +50,19 @@ static int pipe_write(struct file *f, const void *b, size_t n){ return bq_write(
 static int pipe_poll(struct file *f){
     struct bq *q=f->priv; int m=0;
     if ((f->flags&3)==O_RDONLY){ if(q->cnt) m|=POLLIN; if(!q->writers) m|=POLLHUP|POLLIN; }
-    else { if(q->cnt<4096) m|=POLLOUT; if(!q->readers) m|=POLLHUP; }
+    else { if(q->cnt<q->cap) m|=POLLOUT; if(!q->readers) m|=POLLHUP; }
     return m;
 }
 static void pipe_close(struct file *f){
     struct bq *q=f->priv;
     if ((f->flags&3)==O_RDONLY) q->readers--; else q->writers--;
     wakeup(q);
-    if (!q->readers && !q->writers) kfree(q);
+    if (!q->readers && !q->writers){ bq_free(q); kfree(q); }
 }
 static const struct fops pipe_ops={pipe_read,pipe_write,NULL,pipe_poll,pipe_close};
 int pipe_create(struct file **r, struct file **w){
     struct bq *q=kzalloc(sizeof *q); if(!q) return -ENOMEM;
+    if(!bq_init(q,PIPE_CAP)){ kfree(q); return -ENOMEM; }
     q->readers=q->writers=1;
     *r=file_alloc(); *w=file_alloc();
     if(!*r||!*w) return -ENOMEM;
@@ -85,7 +96,7 @@ static int sock_poll(struct file *f){
     struct bq *r=rxq(s), *t=txq(s);
     if (r->cnt) m|=POLLIN;
     if (!r->writers){ m|=POLLIN|POLLHUP; }
-    if (t->cnt<4096) m|=POLLOUT;
+    if (t->cnt<t->cap) m|=POLLOUT;
     return m;
 }
 static void sock_close(struct file *f){
@@ -93,7 +104,7 @@ static void sock_close(struct file *f){
     if (s->state==3){
         rxq(s)->readers--; txq(s)->writers--;
         wakeup(rxq(s)); wakeup(txq(s)); wakeup(&poll_chan);
-        if (--s->c->refs==0) kfree(s->c);
+        if (--s->c->refs==0){ bq_free(&s->c->q[0]); bq_free(&s->c->q[1]); kfree(s->c); }
     }
     if (s->state==2 && s->ino){ s->ino->priv=NULL; }
     kfree(s);
@@ -115,6 +126,7 @@ int sock_socket(int dom, int type, int proto, struct file **out){
 }
 int sock_pair(struct file **a, struct file **b){
     struct conn *c=kzalloc(sizeof *c); if(!c) return -ENOMEM; c->refs=2;
+    if(!bq_init(&c->q[0],SOCK_CAP)||!bq_init(&c->q[1],SOCK_CAP)){ kfree(c); return -ENOMEM; }
     for (int i=0;i<2;i++){ c->q[i].readers=1; c->q[i].writers=1; }
     struct sock *s0=kzalloc(sizeof *s0), *s1=kzalloc(sizeof *s1);
     s0->state=3; s0->c=c; s0->side=0; s1->state=3; s1->c=c; s1->side=1;
@@ -140,6 +152,7 @@ int sock_connect(struct file *f, const char *path){
     if (!n||n->type!=T_SOCK||!n->priv) return -ECONNREFUSED;
     struct sock *l=n->priv; if (l->state!=2||l->npend>=8) return -ECONNREFUSED;
     struct conn *c=kzalloc(sizeof *c); if(!c) return -ENOMEM;
+    if(!bq_init(&c->q[0],SOCK_CAP)||!bq_init(&c->q[1],SOCK_CAP)){ kfree(c); return -ECONNREFUSED; }
     c->refs=2;
     for (int i=0;i<2;i++){ c->q[i].readers=1; c->q[i].writers=1; }
     s->state=3; s->c=c; s->side=0;

@@ -46,13 +46,14 @@ int do_kill_sig(int pid, int sig){
     int found=0;
     if (pid>0){
         struct task *t=task_leader(pid); if(!t||t->g->nthr==0) return -ESRCH;
+        if (!cred_can_signal(t)) return -EPERM;
         if (pid==1 && sig!=0 && sig!=17) { /* init is protected from fatal signals */ if (t->g->sa[sig].handler==0) return 0; }
         if (sig) send_sig_proc(t,sig); return 0;
     }
     for (int i=1;i<NTASK;i++){
         struct task *t=tasks[i]; if(!t||t->pid!=t->tgid||t->state==T_ZOMBIE||t->pid==1||t->pd==kernel_pd) continue;
         int match = (pid==0) ? (t->pgid==current->pgid) : (pid==-1) ? (t->g!=current->g) : (t->pgid==-pid);
-        if (match){ found=1; if (sig) send_sig_proc(t,sig); }
+        if (match && cred_can_signal(t)){ found=1; if (sig) send_sig_proc(t,sig); }
     }
     return found?0:-ESRCH;
 }
@@ -61,6 +62,7 @@ int do_tgkill(int tgid, int tid, int sig){
     if (sig<0||sig>32 || tid<=0) return -EINVAL;
     struct task *t=task_find(tid); if(!t||t->state==T_ZOMBIE) return -ESRCH;
     if (tgid>0 && t->tgid!=tgid) return -ESRCH;
+    if (!cred_can_signal(t)) return -EPERM;
     if (sig) send_sig(t,sig);
     return 0;
 }

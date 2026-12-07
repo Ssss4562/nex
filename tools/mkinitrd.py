@@ -18,6 +18,13 @@ for d, dirs, files in os.walk(root):
             continue
         mode = 0o755 if os.access(p, os.X_OK) else 0o644
         ents.append(('/' + os.path.relpath(p, root), mode, open(p, 'rb').read()))
+# optional permission manifest: lines of "path octal-mode" (setuid bits, private files); applied to files only
+if len(sys.argv) > 3 and os.path.exists(sys.argv[3]):
+    over = {}
+    for ln in open(sys.argv[3]):
+        ln = ln.split('#')[0].split()
+        if len(ln) == 2: over[ln[0]] = int(ln[1], 8)
+    ents = [(pth, (m & ~0o7777) | over[pth] if pth in over and (m & 0o170000) not in (0o120000,) else m, d) for pth, m, d in ents]
 buf = b'NXRD' + struct.pack('<I', len(ents))
 for path, mode, data in ents:
     pb = path.encode()

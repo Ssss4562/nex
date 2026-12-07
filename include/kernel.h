@@ -221,13 +221,16 @@ struct fops {
     void (*close)(struct file *);
 };
 struct inode {
-    int type; char name[32]; uint32_t mode;
+    int type; char name[32]; uint32_t mode; uint32_t uid, gid;
     struct inode *parent, *child, *next;
     uint8_t *data; uint32_t size, cap, mtime; int nopen, unlinked; uint8_t flags;
     const struct fops *ops; void *priv;
 };
 struct file { struct inode *ino; uint32_t pos; int flags; int ref; const struct fops *ops; void *priv; };
 struct nx_stat { uint32_t mode, type, size, mtime; };
+#define S_ISUID 04000
+#define S_ISGID 02000
+#define S_ISVTX 01000
 #define S_IFMT 0170000
 #define S_IFREG 0100000
 #define S_IFDIR 0040000
@@ -243,7 +246,7 @@ void snapshot_restore(void);
 void ata_init(void);
 void vfs_record_whiteout(struct inode *n);
 void vfs_walk_snapshot(void (*cb)(const char *path, struct inode *n, void *ctx), void *ctx);
-int vfs_apply_record(const char *path, uint32_t mode, const uint8_t *data, uint32_t sz);
+int vfs_apply_record(const char *path, uint32_t mode, uint32_t uid, uint32_t gid, const uint8_t *data, uint32_t sz);
 int vfs_getdents64(struct file *f, uint8_t *buf, int bytes);
 void vfs_fill_stat64(struct inode *n, uint8_t *o);
 int vfs_truncate(struct inode *i, uint32_t len);
@@ -259,6 +262,7 @@ int file_write(struct file *f, const void *b, size_t n);
 int file_poll(struct file *f);
 int vfs_unlink(const char *path);
 int vfs_rename(const char *a, const char *b);
+int vfs_link(const char *oldpath, const char *newpath, struct inode *cwd);
 int vfs_getcwd(struct inode *cwd, char *buf, int n);
 int vfs_write_file(const char *path, const void *data, size_t n);
 struct file *file_alloc(void);
@@ -286,6 +290,7 @@ struct grp {
     struct file *fds[NOFILE]; uint64_t cloexec; struct inode *cwd;
     uint32_t umask, brk, brk_start, mmap_top;
     struct sigact sa[33];
+    uint32_t uid, euid, suid, gid, egid, sgid; int ngroups; uint32_t groups[32];   /* credentials: shared by all threads of a process */
     int nthr;            /* live threads (tasks not yet finished) */
     int exiting;         /* exit_group / fatal signal in progress */
     int gexit;           /* wait()-style status the process ends with */
@@ -321,6 +326,16 @@ int sys_epoll_create(int flags);
 int sys_epoll_ctl(int epfd, int op, int fd, uint32_t uev);
 int sys_epoll_wait(int epfd, uint32_t uevents, int max, int timeout_ms, int have_mask, uint32_t umask);
 int sys_eventfd(uint32_t init, int flags);
+/* credentials and permissions (cred.c) */
+int cred_sys(uint32_t n, uint32_t a, uint32_t b, uint32_t c);
+int cred_is_root(void);
+int cred_in_group(uint32_t gid);
+int vfs_access(const struct inode *n, int want);          /* want: 4 read, 2 write, 1 execute; 0 or -EACCES (uses the effective ids) */
+int vfs_access_real(const struct inode *n, int want);     /* same with the real ids (access(2)) */
+int vfs_chown(struct inode *n, uint32_t uid, uint32_t gid);
+int vfs_chmod(struct inode *n, uint32_t mode);
+int cred_can_signal(struct task *t);
+int vfs_sticky_ok(const struct inode *dir, const struct inode *victim);
 struct task *task_leader(int pid);
 void do_exit(int code) __attribute__((noreturn));
 void do_exit_sig(int sig) __attribute__((noreturn));

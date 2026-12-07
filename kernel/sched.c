@@ -104,6 +104,8 @@ int do_clone(struct regs *r, uint32_t flags, uint32_t newsp, uint32_t ptid, uint
         if (!c->pd){ for(int i=0;i<NTASK;i++) if(tasks[i]==c) tasks[i]=NULL; kfree(c->g); kfree(c->kstack); kfree(c); return -ENOMEM; }
         c->ppid=current->tgid;
         struct grp *g=c->g, *og=current->g;
+        g->uid=og->uid; g->euid=og->euid; g->suid=og->suid; g->gid=og->gid; g->egid=og->egid; g->sgid=og->sgid;
+        g->ngroups=og->ngroups; memcpy(g->groups,og->groups,sizeof g->groups);
         g->brk=og->brk; g->brk_start=og->brk_start; g->cwd=og->cwd; g->mmap_top=og->mmap_top; g->umask=og->umask; g->cloexec=og->cloexec;
         memcpy(g->sa,og->sa,sizeof g->sa);
         for (int i=0;i<NOFILE;i++) if ((g->fds[i]=og->fds[i])) file_get(g->fds[i]);
@@ -276,6 +278,8 @@ int do_execve(const char *path, char **argv, char **envp, struct regs *r){
         memcpy(kbuf+used,envp[envc],l); kenvp[envc]=kbuf+used; used+=l;
     }
     char pbuf[128]; strncpy(pbuf,path,127); pbuf[127]=0;
+    struct inode *xi=vfs_lookup(path,current?current->g->cwd:NULL);          /* the file being executed */
+    if (xi && (xi->type==T_DIR || vfs_access(xi,1))) return -EACCES;
     /* "#!" scripts */
     struct inode *sn=vfs_lookup(pbuf,current?current->g->cwd:NULL);
     static char sbuf[130], sarg[130], spath[130];
@@ -292,6 +296,13 @@ int do_execve(const char *path, char **argv, char **envp, struct regs *r){
             for (int j=0;j<n;j++) kargv[j]=nv[j]; argc=n;
             char tmp[128]; strcpy(tmp,sbuf); strncpy(pbuf,tmp,127);
         }
+    }
+    { struct inode *ii=vfs_lookup(pbuf,current?current->g->cwd:NULL); if (ii && vfs_access(ii,1)) return -EACCES; }
+    int is_script=strcmp(pbuf,path)!=0;
+    uint32_t nuid=current->g->uid, neuid=current->g->euid, ngid=current->g->gid, negid=current->g->egid;
+    if (!is_script && xi){                                      /* setuid / setgid executables (not honoured for scripts, as on Linux) */
+        if (xi->mode&S_ISUID) neuid=xi->uid;
+        if ((xi->mode&S_ISGID) && (xi->mode&0010)) negid=xi->gid;
     }
     uint32_t *pd, entry, brk;
     int e=elf_load(pbuf,&pd,&entry,&brk); if (e) return e;
@@ -312,7 +323,7 @@ int do_execve(const char *path, char **argv, char **envp, struct regs *r){
     for (int i=envc-1;i>=0;i--){ int l=strlen(kenvp[i])+1; sp-=l; copy_to_pd(pd,sp,kenvp[i],l); eptr[i]=sp; }
     for (int i=argc-1;i>=0;i--){ int l=strlen(kargv[i])+1; sp-=l; copy_to_pd(pd,sp,kargv[i],l); aptr[i]=sp; }
     sp&=~15u;
-    uint32_t aux[] = { AT_PHDR,phdr, AT_PHENT,phent, AT_PHNUM,phnum, AT_PAGESZ,4096, AT_ENTRY,entry, AT_UID,0, AT_EUID,0, AT_GID,0, AT_EGID,0, AT_SECURE,0, AT_RANDOM,rndp, AT_NULL,0 };
+    uint32_t aux[] = { AT_PHDR,phdr, AT_PHENT,phent, AT_PHNUM,phnum, AT_PAGESZ,4096, AT_ENTRY,entry, AT_UID,nuid, AT_EUID,neuid, AT_GID,ngid, AT_EGID,negid, AT_SECURE,(neuid!=nuid||negid!=ngid),  AT_RANDOM,rndp, AT_NULL,0 };
     int nw=1+argc+1+envc+1+(int)(sizeof aux/4);
     sp-=nw*4; sp&=~15u;
     uint32_t words[200]; int w=0;
@@ -320,6 +331,7 @@ int do_execve(const char *path, char **argv, char **envp, struct regs *r){
     for (int i=0;i<envc;i++) words[w++]=eptr[i]; words[w++]=0;
     for (unsigned i=0;i<sizeof aux/4;i++) words[w++]=aux[i];
     copy_to_pd(pd,sp,words,w*4);
+    current->g->euid=neuid; current->g->egid=negid; current->g->suid=neuid; current->g->sgid=negid;   /* saved ids follow the effective ids */
     uint32_t *old=current->pd;
     current->pd=pd; load_cr3((uint32_t)pd);
     if (old!=kernel_pd) vmm_free(old);
