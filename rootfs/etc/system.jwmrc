@@ -1,59 +1,104 @@
 <?xml version="1.0"?>
-<!-- JWM configuration for Nex: panel with task list and clock, right-click (or panel "Nex" button) menu -->
+<!--
+  Nex desktop - JWM side of the look.
+
+  The panel, the task list and the menu you actually click are drawn by
+  /bin/nxpanel; JWM owns the window frames, focus and the desktop root menu
+  (right click on the wallpaper). Colours here are the same palette the panel
+  and the wallpaper use: slate blue-grey, one cyan accent, no pure black.
+-->
 <JWM>
-  <RootMenu onroot="13">
-    <Program label="Terminal">/bin/xterm</Program>
-    <Program label="Clock">xclock -update 1</Program>
-    <Program label="Eyes">/usr/bin/xeyes</Program>
-    <Program label="Text editor (xedit)">/bin/xedit</Program>
-    <Menu label="X11 apps" height="0">
-      <Program label="Calculator (xcalc)">xcalc</Program>
-      <Program label="Bitmap editor">bitmap -size 32x32 /root/untitled.xbm</Program>
+  <!-- desktop root menu -->
+  <RootMenu height="26" labeled="false" onroot="0">
+    <Program label="Terminal"        icon="xterm">/bin/xterm</Program>
+    <Program label="Text editor"     icon="xedit">/bin/xedit</Program>
+    <Program label="Calculator"      icon="xcalc">xcalc</Program>
+    <Program label="Clock"           icon="xclock">xclock -update 1</Program>
+    <Separator/>
+    <Program label="System info"     icon="xterm">/bin/xterm -e fastfetch</Program>
+    <Program label="Processes"       icon="xterm">/bin/xterm -e top</Program>
+    <Program label="Memory"          icon="xterm">/bin/xterm -e free</Program>
+    <Separator/>
+    <Menu label="X11 tools">
       <Program label="Magnifier (xmag)">xmag</Program>
+      <Program label="Bitmap editor">bitmap -size 32x32 /root/untitled.xbm</Program>
       <Program label="Clipboard">xclipboard</Program>
-      <Program label="Text viewer (xmore)">xmore /usr/share/doc/nex/README.txt</Program>
-      <Program label="Round clock (oclock)">oclock</Program>
-      <Program label="Mail notifier (xbiff)">xbiff</Program>
+      <Program label="Console">xconsole</Program>
       <Program label="X logo">xlogo</Program>
-      <Program label="Graphics demo (ico)">ico -faces</Program>
-      <Program label="Graphics contexts (xgc)">xgc</Program>
-      <Program label="Console (xconsole)">xconsole</Program>
+      <Program label="Graphics demo">ico -faces</Program>
+      <Program label="Round clock">oclock</Program>
     </Menu>
     <Separator/>
     <Restart label="Restart window manager"/>
-    <Exit label="Exit X"/>
+    <Exit label="Exit window manager"/>
   </RootMenu>
 
-  <Tray x="0" y="-1" height="24" autohide="off" layout="horizontal">
-    <TrayButton label="Nex">root:1</TrayButton>
-    <TaskList maxwidth="200"/>
-    <Clock format="%H:%M"><Button mask="123">exec:xclock -update 1</Button></Clock>
-  </Tray>
-
-  <TrayStyle><Font>fixed</Font><Background>#303b4a</Background><Foreground>#e8eef5</Foreground></TrayStyle>
-  <TaskListStyle list="all" group="false">
-    <Font>fixed</Font><Foreground>#e8eef5</Foreground><Background>#3b4a5c</Background>
-    <Active><Foreground>#ffffff</Foreground><Background>#4f6b8c</Background></Active>
-  </TaskListStyle>
-  <MenuStyle>
-    <Font>fixed</Font><Foreground>#e8eef5</Foreground><Background>#303b4a</Background>
-    <Active><Foreground>#ffffff</Foreground><Background>#4f6b8c</Background></Active>
-  </MenuStyle>
-  <PopupStyle><Font>fixed</Font><Background>#fff6c8</Background><Foreground>#000000</Foreground></PopupStyle>
+  <!-- window frames: 3 px border, 22 px title bar, gradient title, cyan on focus -->
   <WindowStyle>
-    <Font>fixed</Font><Width>3</Width><Corner>0</Corner>
-    <Foreground>#c8d0d8</Foreground><Background>#58636f</Background>
-    <Active><Foreground>#ffffff</Foreground><Background>#4f6b8c</Background></Active>
+    <Font>-misc-fixed-bold-r-normal--13-120-75-75-c-70-iso8859-1</Font>
+    <Width>2</Width>
+    <Height>20</Height>
+    <Corner>3</Corner>
+    <Active>
+      <Foreground>#dde5ef</Foreground>
+      <Background>#2b313a</Background>
+      <Outline>#3a414d</Outline>
+    </Active>
+    <Inactive>
+      <Foreground>#8b95a3</Foreground>
+      <Background>#21252b</Background>
+      <Outline>#2c313a</Outline>
+    </Inactive>
   </WindowStyle>
 
-  <Desktops width="1" height="1"><Background type="solid">#26323f</Background></Desktops>
-  <FocusModel>click</FocusModel>
+  <MenuStyle>
+    <Font>-misc-fixed-medium-r-normal--13-120-75-75-c-70-iso8859-1</Font>
+    <Foreground>#c6cedb</Foreground>
+    <Background>#181c22</Background>
+    <Outline>#343a46</Outline>
+    <Active>
+      <Foreground>#f2f6fb</Foreground>
+      <Background>#28303b</Background>
+    </Active>
+    <Corner>3</Corner>
+  </MenuStyle>
+
+  <PopupStyle>
+    <Font>-misc-fixed-medium-r-normal--13-120-75-75-c-70-iso8859-1</Font>
+    <Foreground>#c3e4f7</Foreground>
+    <Background>#14191f</Background>
+    <Outline>#38a8e2</Outline>
+  </PopupStyle>
+
+  <TaskListStyle>
+    <Font>-misc-fixed-medium-r-normal--13-120-75-75-c-70-iso8859-1</Font>
+    <Foreground>#cdd8e5</Foreground>
+    <Background>#20262f</Background>
+    <Active>
+      <Foreground>#ffffff</Foreground>
+      <Background>#1f4663</Background>
+    </Active>
+  </TaskListStyle>
+
+  <TrayStyle>
+    <Font>-misc-fixed-medium-r-normal--13-120-75-75-c-70-iso8859-1</Font>
+    <Foreground>#cdd8e5</Foreground>
+    <Background>#20262f</Background>
+    <Opacity>0.95</Opacity>
+  </TrayStyle>
+
+  <!-- title bar buttons, left to right -->
+  <ButtonClose>close</ButtonClose>
+  <ButtonMin>min</ButtonMin>
+  <ButtonMax>max</ButtonMax>
+
   <DoubleClickSpeed>400</DoubleClickSpeed>
-  <SnapMode distance="8">border</SnapMode>
-  <MoveMode>opaque</MoveMode>
-  <ResizeMode>opaque</ResizeMode>
-  <Key key="F4" mask="A">close</Key>
-  <Key key="Tab" mask="A">next</Key>
-  <Key key="F1" mask="A">root:1</Key>
-  <Key key="Return" mask="A">exec:/bin/xterm</Key>
+  <DoubleClickDelta>2</DoubleClickDelta>
+  <FocusModel>click</FocusModel>
+  <SnapMode distance="6">border</SnapMode>
+  <!-- opaque, and no position readout: the coordinate box is noise on top of
+       the move. coordinates="off" is an attribute of these two tags, not a tag
+       of its own, which is why the old <Coordinates/> line was ignored. -->
+  <MoveMode coordinates="off">opaque</MoveMode>
+  <ResizeMode coordinates="off">opaque</ResizeMode>
 </JWM>
