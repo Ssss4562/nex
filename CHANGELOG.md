@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added (network tools)
+- **nmap 7.99** (`PKG_NMAP`, `third_party/nmap`): connect scans, ping, service detection and DNS work (nsock uses the new epoll). No raw sockets / netlink in the kernel yet, so it runs in unprivileged mode by default
+
 ### Added (users and permissions)
 - **Real multi-user support**: per-process credentials and groups, inode owners, permission checks everywhere in the VFS, setuid/setgid executables, sticky and setgid directories, `chown`/`chmod`/`access`/`utimensat`, signal and root-only syscall checks, ownership in the disk snapshot (`NXS2`), `/proc/<pid>` owners. `su`, `adduser`, `usermod`, `groupadd` etc. now actually change privileges. BusyBox 1.36.1 rebuilt from source with `CONFIG_FEATURE_SUID` (config in `third_party/busybox/busybox.config`); `rootfs-modes.txt` sets the setuid bit. `tests/accounts.sh` (25 checks). Merged PR #1 (accounts tool family, AF_UNIX queues, `link(2)`, quiet console); `userdel -r` no longer goes through a shell
 ### Added (ACPI / AML, kernel command line)

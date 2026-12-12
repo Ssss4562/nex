@@ -166,6 +166,10 @@ config PKG_NET_TOOLS
 	bool "curl + wget (curl frontend)"
 	default y
 
+config PKG_NMAP
+	bool "nmap 7.99 (network scanner, connect scans only: no raw sockets yet)"
+	default y
+
 config PKG_NANO
 	bool "nano 7.2"
 	default y

@@ -6,3 +6,5 @@ export SHELL=/bin/sh
 export ENV=/etc/mkshrc
 export PAGER=less
 umask 022
+# Nex has no raw sockets / netlink yet: nmap must use plain TCP connect scans
+export NMAP_UNPRIVILEGED=1

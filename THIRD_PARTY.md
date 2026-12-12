@@ -33,3 +33,8 @@ and its Linux ABI layer was written for this tree.
 Release R2025_04_04 from https://github.com/acpica/acpica, components `dispatcher events executer hardware namespace parser resources tables utilities`
 (debugger and disassembler removed; `resources/rsdump.c` removed). Only change to upstream files: `include/platform/acenv.h` selects the new `acnex.h` platform header.
 Licence: dual BSD-3-Clause / GPL-2.0 (the BSD option is used), see the headers of each file. OS layer: `kernel/acpi_osl.c`; integration: `kernel/acpi_aml.c`.
+
+## nmap 7.99 — third_party/nmap
+Built from https://github.com/nmap/nmap (tag v7.992) with the bundled libpcap, libdnet, pcre2 and zlib, without OpenSSL/Lua/ncat/nping/ndiff/zenmap, using the
+LLVM 18.1.8 libc++ SDK (`tools/cxx/build_libcxx.sh`, `tools/cxx/nex-c++`). Licence: Nmap Public Source License (NPSL), see `third_party/nmap/LICENSE`.
+Nex has no raw sockets or AF_NETLINK yet, so nmap runs with `NMAP_UNPRIVILEGED=1` (set in `/etc/profile`): TCP connect scans (-sT), ping by connect, -sV, DNS. SYN/ARP/OS detection need raw sockets.
