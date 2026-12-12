@@ -91,6 +91,11 @@ ifeq ($(CONFIG_PKG_NMAP),y)
 $(eval $(call PKG_ADD,third_party/nmap/nmap,usr/bin/nmap))
 PKG_CMDS+=mkdir -p build/rootfs/usr/local/share/nmap; cp third_party/nmap/data/* build/rootfs/usr/local/share/nmap/;
 endif
+ifeq ($(CONFIG_PKG_DOAS),y)
+$(eval $(call PKG_ADD,third_party/doas/doas,usr/bin/doas))
+else
+PKG_RM+=build/rootfs/etc/doas.conf
+endif
 ifeq ($(CONFIG_PKG_NANO),y)
 $(eval $(call PKG_ADD,third_party/nano/nano,usr/bin/nano))
 else

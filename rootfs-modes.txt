@@ -3,3 +3,5 @@
 /etc/shadow         0600
 /etc/gshadow        0600
 /usr/sbin/usertool  0755
+/usr/bin/doas       4755    # setuid root; rules in /etc/doas.conf
+/etc/doas.conf      0600

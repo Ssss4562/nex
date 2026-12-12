@@ -28,4 +28,8 @@ t "setgid dir passes group"                               'mkdir /srv 2>/dev/nul
 t "usermod -L locks"                                      'usermod -L bob; grep "^bob:!" /etc/shadow'
 t "userdel -r removes home"                               'userdel -r bob; [ ! -d /home/bob ]'
 t "ps shows the owner of a process"                       '(su alice -c "sleep 4" &) ; sleep 2; ps | grep -q "alice"'
+echo '# test rule' >> /etc/doas.conf; echo 'permit nopass alice as root cmd id' >> /etc/doas.conf
+t "doas: permitted command runs as root"                  '[ "$(su alice -c "doas id -u")" = 0 ]'
+n "doas: other commands are refused"                      'su alice -c "doas cat /etc/shadow"'
+useradd -m eve; n "doas: users without a rule are refused"            'su eve -c "doas -n id"'
 [ $f = 0 ] && echo "ACCOUNTS OK" || echo "ACCOUNTS FAILED"

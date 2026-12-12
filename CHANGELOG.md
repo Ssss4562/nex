@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added (BSD tools)
+- **doas** (opendoas 6.8.2, `PKG_DOAS`): setuid privilege escalation configured by `/etc/doas.conf`, authenticates against `/etc/shadow`; covered by `tests/accounts.sh` (28 checks)
+
 ### Added (network tools)
 - **nmap 7.99** (`PKG_NMAP`, `third_party/nmap`): connect scans, ping, service detection and DNS work (nsock uses the new epoll). No raw sockets / netlink in the kernel yet, so it runs in unprivileged mode by default
 
