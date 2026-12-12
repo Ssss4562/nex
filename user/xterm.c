@@ -5,8 +5,8 @@
 static uint16_t cell[ROWS][COLS];
 static int cx, cy, dirty[ROWS], attr=0x07, esc, escn, escp[4], rtop=0, rbot=ROWS-1, scx, scy, escpriv;
 static uint32_t win, gc;
-static const uint32_t pal[16]={0x000000,0xCC3333,0x33AA33,0xCCAA33,0x3366CC,0xAA33AA,0x33AAAA,0xCCCCCC,
-                               0x666666,0xFF6666,0x66FF66,0xFFFF66,0x6699FF,0xFF66FF,0x66FFFF,0xFFFFFF};
+static const uint32_t pal[16]={0x12151A,0xE06C75,0x98C379,0xE5C07B,0x61AFEF,0xC678DD,0x56B6C2,0xC7D0DA,
+                               0x5A6472,0xFF7B86,0xB2E08A,0xFFD68A,0x7CC0FF,0xE29BF0,0x7ADBE6,0xF2F6FA};
 static int shell_pid, to_sh, from_sh;
 static char inb[256]; static int inl;
 
@@ -117,12 +117,15 @@ static void key(uint8_t *ev){
     if (ks>=32 && ks<127){ char c=(char)ks; send_sh(&c,1); }
 }
 int main(int argc,char **argv){
+    char *cav[16]; int cac=0;
     for (int i=1;i<argc;i++) if (!strcmp(argv[i],"-version")||!strcmp(argv[i],"--version")||!strcmp(argv[i],"-v")){ puts("XTerm(388)"); return 0; }
+    for (int i=1;i<argc;i++) if (!strcmp(argv[i],"-e")){ for (int j=i+1;j<argc && cac<15;j++) cav[cac++]=argv[j]; break; }
+    cav[cac]=0;
     if (xopen()<0){ fprintf(2,"xterm: cannot connect to X server\n"); return 1; }
     for (int y=0;y<ROWS;y++) clear_row(y);
-    win=xcreate_window(X.root,60,60,COLS*8+8,ROWS*16+8,0x000000,KeyPressMask|ExposureMask|StructureNotifyMask);
+    win=xcreate_window(X.root,60,60,COLS*8+8,ROWS*16+8,0x12151A,KeyPressMask|ExposureMask|StructureNotifyMask);
     xset_title(win,"Terminal"); xset_delete_protocol(win);
-    gc=xcreate_gc(win,0xCCCCCC,0x000000); xset_font(gc,"8x13"); xmap(win);
+    gc=xcreate_gc(win,0xC7D0DA,0x12151A); xset_font(gc,"8x13"); xmap(win);
     int m=open("/dev/ptmx",2);                                  /* O_RDWR */
     if (m<0){ fprintf(2,"xterm: cannot open /dev/ptmx\n"); return 1; }
     int zero=0, ptn=0; ioctl(m,0x40045431,(int)&zero); ioctl(m,0x80045430,(int)&ptn);   /* TIOCSPTLCK, TIOCGPTN */
@@ -134,7 +137,8 @@ int main(int argc,char **argv){
         ioctl(s,0x540E,0);                                      /* TIOCSCTTY */
         dup2(s,0); dup2(s,1); dup2(s,2); for (int i=3;i<32;i++) close(i);
         char *a[]={"/bin/sh","-i",NULL};
-        char *e[]={"TERM=linux","HOME=/root","USER=root","PATH=/usr/bin:/bin:/usr/sbin:/sbin","SHELL=/bin/sh","COLUMNS=80","LINES=28","DISPLAY=:0","XDG_RUNTIME_DIR=/tmp","XTERM_VERSION=XTerm(388)","XLOCALEDIR=/usr/share/X11/locale","XFILESEARCHPATH=/usr/share/X11/app-defaults/%N%C:/usr/share/X11/app-defaults/%N",NULL};
+        char *e[]={"TERM=linux","HOME=/root","USER=root","PATH=/usr/bin:/bin:/usr/sbin:/sbin","SHELL=/bin/sh","COLUMNS=80","LINES=28","DISPLAY=:0","XDG_RUNTIME_DIR=/tmp","XTERM_VERSION=XTerm(388)","XLOCALEDIR=/usr/share/X11/locale","XFILESEARCHPATH=/usr/share/X11/app-defaults/%N%C:/usr/share/X11/app-defaults/%N","ENV=/root/.mkshrc",NULL};
+        if (cac){ execve_env(cav[0],cav,e); exit(1); }
         execve_env("/bin/sh",a,e); exit(1);
     }
     to_sh=m; from_sh=m;

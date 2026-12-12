@@ -70,8 +70,8 @@ XCLIENTS+=xclock
 endif
 $(UBIN)/%: build/user/%.o $(ULIB)
 	@mkdir -p $(UBIN); $(ULINK)
-build/user/xterm.o build/user/xclock.o build/user/xedit.o: user/lib/xlib.h
-EXTRABINS=$(UBIN)/nexinit $(UBIN)/nettest $(UBIN)/memtest $(UBIN)/musl-hello $(UBIN)/Xnex $(addprefix $(UBIN)/,$(XCLIENTS))
+build/user/xterm.o build/user/xclock.o build/user/xedit.o build/user/nxwall.o build/user/nxpanel.o build/user/nxdesk.o build/user/nxsettings.o build/user/nxwarp.o build/user/nxstack.o build/user/nxpos.o: user/lib/xlib.h user/lib/nxconf.h
+EXTRABINS=$(UBIN)/nexinit $(UBIN)/nettest $(UBIN)/memtest $(UBIN)/musl-hello $(UBIN)/Xnex $(UBIN)/nxwall $(UBIN)/nxpanel $(UBIN)/nxdesk $(UBIN)/nxsettings $(UBIN)/nxwarp $(UBIN)/nxstack $(UBIN)/nxpos $(addprefix $(UBIN)/,$(XCLIENTS))
 USERBINS=$(UBIN)/init $(UBIN)/sh $(addprefix $(UBIN)/,$(TOOLS)) $(EXTRABINS)
 
 # ---- userland packages selected in Kconfig ----

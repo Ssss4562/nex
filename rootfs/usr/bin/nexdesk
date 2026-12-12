@@ -1,0 +1,83 @@
+#!/bin/sh
+# nexdesk - bring up the Nex desktop.
+#
+#   Xfbdev :0   ->  framebuffer X server
+#   jwm         ->  window frames, focus, root menu
+#   nxdesk      ->  wallpaper, desktop icons, selection, desktop menu
+#   nxpanel     ->  bottom bar: menu, launchers, task list, clock
+#   xterm       ->  one terminal, because a desktop with no shell is a poster
+#
+# Anything passed on the command line runs after the desktop is up instead of
+# the terminal:   nexdesk xcalc
+set -e
+
+export DISPLAY=:0
+export XLOCALEDIR=/usr/share/X11/locale
+export XFILESEARCHPATH='/usr/share/X11/app-defaults/%N%C:/usr/share/X11/app-defaults/%N'
+export XDG_RUNTIME_DIR=/tmp
+
+for b in /usr/bin/Xfbdev /usr/bin/jwm /bin/nxdesk /bin/nxpanel; do
+    [ -x "$b" ] || { echo "nexdesk: $b missing"; exit 1; }
+done
+
+# a second run joins the session that is already up
+if [ -S /tmp/.X11-unix/X0 ]; then
+    echo "nexdesk: X is already running on :0"
+    exec /bin/nxpanel
+fi
+
+mkdir -p /tmp/.X11-unix
+chmod 1777 /tmp/.X11-unix
+rm -f /tmp/.X0-lock /tmp/.X11-unix/X0
+
+FP=/usr/share/fonts/X11/misc
+for d in 75dpi misc-l1; do
+    [ -f /usr/share/fonts/X11/$d/fonts.dir ] && FP="$FP,/usr/share/fonts/X11/$d"
+done
+FPOPT=
+[ -f /usr/share/fonts/X11/misc/fonts.dir ] && FPOPT="-fp $FP,built-ins"
+
+/usr/bin/Xfbdev :0 -keybd nex -mouse nex -nolisten tcp -ac -nolock $FPOPT \
+    >/tmp/Xfbdev.log 2>&1 &
+XPID=$!
+
+i=0
+while [ ! -S /tmp/.X11-unix/X0 ] && [ $i -lt 40 ]; do
+    sleep 1; i=$((i+1))
+    if ! kill -0 $XPID 2>/dev/null; then
+        echo "nexdesk: X server died:"
+        cat /tmp/Xfbdev.log
+        exit 1
+    fi
+done
+[ -S /tmp/.X11-unix/X0 ] || {
+    echo "nexdesk: X server did not come up in 40 s"
+    kill $XPID 2>/dev/null
+    exit 1
+}
+
+# the desktop goes up before the window manager: its input-only window is
+# then already at the bottom of the stack, and jwm never has to be asked
+/bin/nxdesk >/tmp/nxdesk.log 2>&1 &
+WALL=$!
+sleep 1
+/usr/bin/jwm >/tmp/jwm.log 2>&1 &
+JWM=$!
+sleep 1
+/bin/nxpanel >/tmp/nxpanel.log 2>&1 &
+PANEL=$!
+
+# nxpos reports the pointer to the console; the test harness reads that log to
+# drive the emulator's relative mouse accurately
+/bin/nxpos >/dev/console 2>&1 &
+
+sleep 1
+if [ $# -gt 0 ]; then
+    "$@" &
+else
+    /bin/xterm &
+fi
+
+wait $XPID
+kill $JWM $WALL $PANEL 2>/dev/null
+exit 0
