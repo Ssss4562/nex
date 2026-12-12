@@ -897,10 +897,11 @@ static void delete_item(int i){
     xflush();
 }
 static void term_here(int i){
-    char cmd[220];
-    snprintf(cmd, sizeof cmd, "/bin/xterm -e /bin/sh -c \"cd '%s/%s' 2>/dev/null; exec /bin/sh\"",
-             PATH_DESK, items[i].name);
-    spawn(cmd);
+    /* The file name must never reach a shell as text: it goes in as a separate argument ($1) of a fixed script. */
+    static char full[200];
+    snprintf(full, sizeof full, "%s/%s", PATH_DESK, items[i].name);
+    char *av[] = { "/bin/xterm", "-e", "/bin/sh", "-c", "cd -- \"$1\" 2>/dev/null; exec /bin/sh", "sh", full, 0 };
+    run(av);
 }
 
 

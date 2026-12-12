@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added (desktop)
+- **Desktop session** (PR #2): `nexdesk` starts Xfbdev + JWM + `nxdesk` (wallpapers, icons, context menus, rename/delete), `nxpanel` (start menu, task chips, clock) and `nxsettings`. Hardened: "Open in terminal" passes the file name as an argument instead of pasting it into a shell command
+
 ### Added (BSD tools)
 - **doas** (opendoas 6.8.2, `PKG_DOAS`): setuid privilege escalation configured by `/etc/doas.conf`, authenticates against `/etc/shadow`; covered by `tests/accounts.sh` (28 checks)
 
