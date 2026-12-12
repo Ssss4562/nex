@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed (network permissions)
+- Raw sockets need root; `bind` to ports below 1024 needs root; unprivileged ICMP echo ("ping") datagram sockets (`SOCK_DGRAM`+`IPPROTO_ICMP`) for everybody. `tests/net-perms.c`
+
 ### Added (desktop)
 - **Desktop session** (PR #2): `nexdesk` starts Xfbdev + JWM + `nxdesk` (wallpapers, icons, context menus, rename/delete), `nxpanel` (start menu, task chips, clock) and `nxsettings`. Hardened: "Open in terminal" passes the file name as an argument instead of pasting it into a shell command
 

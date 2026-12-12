@@ -368,6 +368,7 @@ static void icmp_input(uint32_t src, uint32_t dst, const uint8_t *ip, int iplen,
     for (int i=0;i<MAXS;i++){
         struct nsock *s=&socks[i];
         if (s->used && s->type==SOCK_RAW && s->proto==1) queue_pkt(s,src,0,ip,iplen);
+        else if (s->used && s->type==SOCK_DGRAM && s->proto==1 && s->bound && ic[0]==0 && len>=8 && (uint16_t)((ic[4]<<8)|ic[5])==s->lport) queue_pkt(s,src,0,ic,len);   /* echo reply for a ping socket */
     }
 }
 static void ip_input(const uint8_t *p, int len, int from_lo){
@@ -434,6 +435,7 @@ int net_socket(int dom, int type, int proto, struct file **out){
     (void)dom; int t=type&0xF;
     if (t!=SOCK_STREAM && t!=SOCK_DGRAM && t!=SOCK_RAW) return -94;
     if (t==SOCK_RAW && proto!=1) return -93;
+    if (t==SOCK_RAW && !cred_is_root()) return -EPERM;              /* raw sockets are for root; everybody else uses ICMP "ping" datagram sockets */
     struct nsock *s=sock_new(); if(!s) return -ENOMEM;
     s->type=t; s->proto=proto;
     if (t==SOCK_STREAM){ s->rxb=kmalloc(RXCAP); s->txb=kmalloc(TXCAP); if(!s->rxb||!s->txb){ sock_free(s); return -ENOMEM; } }
@@ -452,6 +454,7 @@ static void putsin(uint32_t addr, uint32_t lenp, uint32_t ip, uint16_t port){
 int net_bind(struct file *f, uint32_t addr, int len){
     struct nsock *s=S(f); uint32_t ip; uint16_t port; int r=getsin(addr,len,&ip,&port); if(r) return r;
     if (s->bound) return -EINVAL;
+    if (port && port<1024 && !cred_is_root()) return -EACCES;       /* privileged ports */
     if (!port) port=alloc_port();
     else for (int i=0;i<MAXS;i++) if (socks[i].used && &socks[i]!=s && socks[i].type==s->type && socks[i].lport==port && socks[i].state!=TS_TIME_WAIT) return -EADDRINUSE;
     s->lip=ip; s->lport=port; s->bound=1; return 0;
@@ -554,6 +557,15 @@ int net_sendto(struct file *f, const void *buf, int len, uint32_t addr, int alen
     uint32_t dip; uint16_t dport;
     if (addr){ int r=getsin(addr,alen,&dip,&dport); if(r) return r; }
     else if (s->connected){ dip=s->rip; dport=s->rport; } else return -89;
+    if (s->type==SOCK_DGRAM && s->proto==1){                        /* unprivileged ICMP echo socket: the kernel owns the identifier */
+        if (len<8||len>1480) return -EINVAL;
+        uint8_t m[1500]; memcpy(m,buf,len);
+        if (m[0]!=8) return -EINVAL;                                /* echo requests only */
+        if (!s->bound){ s->lport=alloc_port(); s->bound=1; }
+        m[2]=m[3]=0; m[4]=s->lport>>8; m[5]=s->lport&0xFF;
+        uint16_t c=csum(m,len,0); m[2]=c>>8; m[3]=c&0xFF;
+        return ip_output(is_local(dip)?dip:my_ip,dip,1,m,len)<0?-113:len;
+    }
     if (s->type==SOCK_RAW){
         if (len<8||len>1480) return -EINVAL;
         uint8_t m[1500]; memcpy(m,buf,len);
