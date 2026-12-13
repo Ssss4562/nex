@@ -37,7 +37,7 @@ Licence: dual BSD-3-Clause / GPL-2.0 (the BSD option is used), see the headers o
 ## nmap 7.99 — third_party/nmap
 Built from https://github.com/nmap/nmap (tag v7.992) with the bundled libpcap, libdnet, pcre2 and zlib, without OpenSSL/Lua/ncat/nping/ndiff/zenmap, using the
 LLVM 18.1.8 libc++ SDK (`tools/cxx/build_libcxx.sh`, `tools/cxx/nex-c++`). Licence: Nmap Public Source License (NPSL), see `third_party/nmap/LICENSE`.
-Nex has no raw sockets or AF_NETLINK yet, so nmap runs with `NMAP_UNPRIVILEGED=1` (set in `/etc/profile`): TCP connect scans (-sT), ping by connect, -sV, DNS. SYN/ARP/OS detection need raw sockets.
+nmap runs in privileged mode on the new raw sockets, AF_PACKET (TPACKET_V2 ring) and AF_NETLINK (SYN scans, ARP/ICMP discovery, route lookup). Non-root users automatically get connect scans.
 
 ## opendoas 6.8.2 — third_party/doas
 https://github.com/Duncaen/OpenDoas (OpenBSD `doas` port). Built static against musl with `--without-pam --without-timestamp --with-shadow`. ISC/BSD licence, see `third_party/doas/LICENSE`. Setuid root via `rootfs-modes.txt`; default `/etc/doas.conf` lets the `wheel` group in (password required).

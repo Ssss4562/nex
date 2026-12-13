@@ -22,10 +22,16 @@ static inline uint32_t bswap32(uint32_t v){ return (v>>24)|((v>>8)&0xFF00)|((v<<
 #define ntohl bswap32
 
 /* ------------------------------- NIC glue + DHCP ------------------------------- */
+#define TP_MAC 64
+#ifndef ENOPROTOOPT
+#define ENOPROTOOPT 92
+#endif
+static void packet_tap(const uint8_t *f, int len, int pkttype, int ifindex);
 static void nic_irq_handler(struct regs *r){ (void)r; nic_irq_ack(); wakeup(&nic_chan); }
 static void nic_send(const uint8_t *frame, int len){
     if (!nic_ok) return;
     nic_tx(frame,len); tx_packets++; tx_bytes+=len;
+    packet_tap(frame,len,4,2);                         /* packet sockets also see what we send (PACKET_OUTGOING) */
 }
 static const char *nic_name;
 static uint16_t csum16(const void *p, int n){
@@ -136,17 +142,14 @@ static uint16_t ip_id;
 static void ip_input(const uint8_t *p, int len, int from_lo);
 
 static int is_local(uint32_t ip){ return (ip>>24)==127 || ip==my_ip; }
-static int ip_output(uint32_t src, uint32_t dst, int proto, const void *payload, int len){
-    uint8_t buf[1600]; if (len>1480) return -90;
-    buf[0]=0x45; buf[1]=0; uint16_t tl=20+len; buf[2]=tl>>8; buf[3]=tl&0xFF;
-    uint16_t id=++ip_id; buf[4]=id>>8; buf[5]=id&0xFF; buf[6]=0x40; buf[7]=0; buf[8]=64; buf[9]=proto; buf[10]=buf[11]=0;
-    uint32_t s=htonl(src), d=htonl(dst); memcpy(buf+12,&s,4); memcpy(buf+16,&d,4);
-    uint16_t c=csum(buf,20,0); buf[10]=c>>8; buf[11]=c&0xFF;
-    memcpy(buf+20,payload,len);
-    if (is_local(dst)){
-        struct pkt *k=kmalloc(sizeof *k+tl); if(!k) return -ENOMEM; k->next=NULL; k->len=tl; memcpy(k->data,buf,tl);
-        if (lo_tail) lo_tail->next=k; else lo_head=k; lo_tail=k; wakeup(&nic_chan); return 0;
-    }
+static void lo_inject(const uint8_t *ip, int tl){
+    struct pkt *k=kmalloc(sizeof *k+tl); if(!k) return; k->next=NULL; k->len=tl; memcpy(k->data,ip,tl);
+    if (lo_tail) lo_tail->next=k; else lo_head=k; lo_tail=k; wakeup(&nic_chan);
+    uint8_t fr[14+1500]; if (tl<=1500){ memset(fr,0,12); fr[12]=0x08; fr[13]=0x00; memcpy(fr+14,ip,tl); packet_tap(fr,14+tl,4,1); }   /* "lo" capture */
+}
+/* route and transmit a complete IPv4 packet */
+static int ip_send_packet(uint8_t *buf, int tl, uint32_t dst){
+    if (is_local(dst)){ lo_inject(buf,tl); return 0; }
     uint32_t nh=((dst&my_mask)==(my_ip&my_mask))?dst:my_gw;
     uint8_t mac[6];
     if (dst==0xFFFFFFFF) memcpy(mac,bcast,6);
@@ -159,6 +162,15 @@ static int ip_output(uint32_t src, uint32_t dst, int proto, const void *payload,
     }
 have:
     eth_send(mac,ETH_IP,buf,tl); return 0;
+}
+static int ip_output(uint32_t src, uint32_t dst, int proto, const void *payload, int len){
+    uint8_t buf[1600]; if (len>1480) return -90;
+    buf[0]=0x45; buf[1]=0; uint16_t tl=20+len; buf[2]=tl>>8; buf[3]=tl&0xFF;
+    uint16_t id=++ip_id; buf[4]=id>>8; buf[5]=id&0xFF; buf[6]=0x40; buf[7]=0; buf[8]=64; buf[9]=proto; buf[10]=buf[11]=0;
+    uint32_t s=htonl(src), d=htonl(dst); memcpy(buf+12,&s,4); memcpy(buf+16,&d,4);
+    uint16_t c=csum(buf,20,0); buf[10]=c>>8; buf[11]=c&0xFF;
+    memcpy(buf+20,payload,len);
+    return ip_send_packet(buf,tl,dst);
 }
 
 /* ------------------------------- sockets ------------------------------- */
@@ -173,6 +185,9 @@ struct nsock {
     struct pkt *q, *qt; int qn;
     struct nsock *acc[8]; int nacc; struct nsock *parent;
     int refs; int nonblock;
+    int fam;                 /* 0 = AF_INET, 17 = AF_PACKET, 16 = AF_NETLINK */
+    int hdrincl, ifindex; uint16_t pproto; uint32_t nlpid;
+    uint8_t *ring_raw, *ring; uint32_t ring_len, ring_frames, ring_fsize, ring_head, tp_drops, tp_packets;   /* TPACKET_V2 receive ring */
 };
 #define MAXS 64
 static struct nsock socks[MAXS];
@@ -180,7 +195,7 @@ static uint16_t eph=49152;
 
 static struct nsock *sock_new(void){ for (int i=0;i<MAXS;i++) if(!socks[i].used){ memset(&socks[i],0,sizeof socks[i]); socks[i].used=1; socks[i].refs=1; return &socks[i]; } return NULL; }
 static void sock_free(struct nsock *s){
-    if (s->rxb) kfree(s->rxb); if (s->txb) kfree(s->txb);
+    if (s->rxb) kfree(s->rxb); if (s->txb) kfree(s->txb); if (s->ring_raw) kfree(s->ring_raw);
     while (s->q){ struct pkt *p=s->q; s->q=p->next; kfree(p); }
     for (int i=0;i<s->nacc;i++){ s->acc[i]->parent=NULL; s->acc[i]->orphan=1; if (s->acc[i]->state==TS_ESTAB){ } }
     memset(s,0,sizeof *s);
@@ -367,8 +382,7 @@ static void icmp_input(uint32_t src, uint32_t dst, const uint8_t *ip, int iplen,
     }
     for (int i=0;i<MAXS;i++){
         struct nsock *s=&socks[i];
-        if (s->used && s->type==SOCK_RAW && s->proto==1) queue_pkt(s,src,0,ip,iplen);
-        else if (s->used && s->type==SOCK_DGRAM && s->proto==1 && s->bound && ic[0]==0 && len>=8 && (uint16_t)((ic[4]<<8)|ic[5])==s->lport) queue_pkt(s,src,0,ic,len);   /* echo reply for a ping socket */
+        if (s->used && s->type==SOCK_DGRAM && s->proto==1 && s->bound && ic[0]==0 && len>=8 && (uint16_t)((ic[4]<<8)|ic[5])==s->lport) queue_pkt(s,src,0,ic,len);   /* echo reply for a ping socket */
     }
 }
 static void ip_input(const uint8_t *p, int len, int from_lo){
@@ -381,6 +395,10 @@ static void ip_input(const uint8_t *p, int len, int from_lo){
     uint32_t src, dst; memcpy(&src,p+12,4); memcpy(&dst,p+16,4); src=ntohl(src); dst=ntohl(dst);
     if (dst!=my_ip && (dst>>24)!=127 && dst!=0xFFFFFFFF && dst!=(my_ip|~my_mask)) return;
     const uint8_t *pl=p+hl; int pn=tl-hl;
+    for (int i=0;i<MAXS;i++){                           /* raw IP sockets get a copy of every packet of their protocol */
+        struct nsock *rs=&socks[i];
+        if (rs->used && rs->fam==0 && rs->type==SOCK_RAW && rs->proto==p[9] && rs->proto!=255 && (!rs->lip || rs->lip==dst)) queue_pkt(rs,src,0,p,tl);
+    }
     switch (p[9]){
     case 1: icmp_input(src,dst,p,tl,pl,pn); break;
     case 6: tcp_input(src,dst,pl,pn); break;
@@ -397,7 +415,11 @@ static void eth_input(const uint8_t *f, int len){
         ip_input(f+14,len-14,0);
     }
 }
-static void rx_cb(const uint8_t *f, int len){ rx_packets++; rx_bytes+=len; eth_input(f,len); }
+static void rx_cb(const uint8_t *f, int len){
+    rx_packets++; rx_bytes+=len;
+    if (len>=14){ int pt=(f[0]&1)?((f[0]==0xFF&&f[1]==0xFF&&f[2]==0xFF)?1:2):(memcmp(f,my_mac,6)?3:0); packet_tap(f,len,pt,2); }
+    eth_input(f,len);
+}
 static void nic_poll(void){
     if (nic_ok) nic_rx_poll(rx_cb);
     while (lo_head){ struct pkt *k=lo_head; lo_head=k->next; if(!lo_head) lo_tail=NULL; ip_input(k->data,k->len,1); kfree(k); }
@@ -432,13 +454,19 @@ static struct nsock *S(struct file *f){ return f->priv; }
 int net_is_net(struct file *f){ return f->ops==&ns_ops; }
 
 int net_socket(int dom, int type, int proto, struct file **out){
-    (void)dom; int t=type&0xF;
-    if (t!=SOCK_STREAM && t!=SOCK_DGRAM && t!=SOCK_RAW) return -94;
-    if (t==SOCK_RAW && proto!=1) return -93;
-    if (t==SOCK_RAW && !cred_is_root()) return -EPERM;              /* raw sockets are for root; everybody else uses ICMP "ping" datagram sockets */
+    int t=type&0xF; int fam=(dom==17)?17:(dom==16)?16:0;
+    if (fam==17){ if ((t!=SOCK_RAW && t!=SOCK_DGRAM)) return -94; if (!cred_is_root()) return -EPERM; }
+    else if (fam==16){ if ((t!=SOCK_RAW && t!=SOCK_DGRAM) || proto!=0) return -93; }          /* NETLINK_ROUTE only */
+    else {
+        if (t!=SOCK_STREAM && t!=SOCK_DGRAM && t!=SOCK_RAW) return -94;
+        if (t==SOCK_RAW && (proto<0 || proto>255)) return -93;
+        if (t==SOCK_RAW && !cred_is_root()) return -EPERM;              /* raw sockets are for root; everybody else uses ICMP "ping" datagram sockets */
+    }
     struct nsock *s=sock_new(); if(!s) return -ENOMEM;
-    s->type=t; s->proto=proto;
-    if (t==SOCK_STREAM){ s->rxb=kmalloc(RXCAP); s->txb=kmalloc(TXCAP); if(!s->rxb||!s->txb){ sock_free(s); return -ENOMEM; } }
+    s->type=t; s->proto=proto; s->fam=fam;
+    if (fam==17) s->pproto=ntohs((uint16_t)proto);
+    if (fam==0 && t==SOCK_RAW && proto==255) s->hdrincl=1;               /* IPPROTO_RAW: the caller supplies the IP header */
+    if (t==SOCK_STREAM && fam==0){ s->rxb=kmalloc(RXCAP); s->txb=kmalloc(TXCAP); if(!s->rxb||!s->txb){ sock_free(s); return -ENOMEM; } }
     struct file *f=file_alloc(); if(!f){ sock_free(s); return -ENOMEM; }
     f->ops=&ns_ops; f->priv=s; f->flags=O_RDWR; *out=f; return 0;
 }
@@ -452,7 +480,19 @@ static void putsin(uint32_t addr, uint32_t lenp, uint32_t ip, uint16_t port){
     memset((void*)addr,0,16); *(uint16_t*)addr=2; *(uint16_t*)(addr+2)=htons(port); *(uint32_t*)(addr+4)=htonl(ip); *(uint32_t*)lenp=16;
 }
 int net_bind(struct file *f, uint32_t addr, int len){
-    struct nsock *s=S(f); uint32_t ip; uint16_t port; int r=getsin(addr,len,&ip,&port); if(r) return r;
+    struct nsock *s=S(f);
+    if (s->fam==17){                                        /* sockaddr_ll: family, protocol, ifindex */
+        if (len<12 || !uptr_ok((void*)addr,12)) return -EFAULT;
+        uint16_t pr=ntohs(*(uint16_t*)(addr+2)); int ix=*(int*)(addr+4);
+        if (pr) s->pproto=pr;
+        if (ix<0 || ix>2) return -ENODEV;
+        s->ifindex=ix; return 0;
+    }
+    if (s->fam==16){                                        /* sockaddr_nl */
+        if (len<12 || !uptr_ok((void*)addr,12)) return -EFAULT;
+        uint32_t pid=*(uint32_t*)(addr+4); s->nlpid=pid?pid:(uint32_t)current->tgid; return 0;
+    }
+    uint32_t ip; uint16_t port; int r=getsin(addr,len,&ip,&port); if(r) return r;
     if (s->bound) return -EINVAL;
     if (port && port<1024 && !cred_is_root()) return -EACCES;       /* privileged ports */
     if (!port) port=alloc_port();
@@ -491,13 +531,179 @@ int net_accept(struct file *f, struct file **out, uint32_t addr, uint32_t lenp){
     putsin(addr,lenp,c->rip,c->rport); return 0;
 }
 int net_name(struct file *f, int peer, uint32_t addr, uint32_t lenp){
-    struct nsock *s=S(f); putsin(addr,lenp,peer?s->rip:(s->lip?s->lip:my_ip),peer?s->rport:s->lport); return 0;
+    struct nsock *s=S(f);
+    if (s->fam==17){ if (addr&&lenp&&uptr_ok((void*)lenp,4)&&*(uint32_t*)lenp>=20&&uptr_ok((void*)addr,20)){ uint8_t *a=(uint8_t*)addr; memset(a,0,20); *(uint16_t*)a=17; *(uint16_t*)(a+2)=htons(s->pproto); *(int*)(a+4)=s->ifindex; *(uint16_t*)(a+8)=1; a[11]=6; *(uint32_t*)lenp=20; } return 0; }
+    if (s->fam==16){ if (addr&&lenp&&uptr_ok((void*)lenp,4)&&*(uint32_t*)lenp>=12&&uptr_ok((void*)addr,12)){ memset((void*)addr,0,12); *(uint16_t*)addr=16; *(uint32_t*)(addr+4)=s->nlpid?s->nlpid:(uint32_t)current->tgid; *(uint32_t*)lenp=12; } return 0; }
+    putsin(addr,lenp,peer?s->rip:(s->lip?s->lip:my_ip),peer?s->rport:s->lport); return 0;
 }
 int net_sockopt(struct file *f, int set, int level, int opt, uint32_t val, uint32_t lenp){
     struct nsock *s=S(f);
+    if (set && level==0 && opt==3){ if (val && uptr_ok((void*)val,4)) s->hdrincl=*(int*)val!=0; return 0; }              /* IP_HDRINCL */
+    if (set && level==1 && opt==26) return -92;                                                                          /* SO_ATTACH_FILTER: no in-kernel BPF, libpcap filters in user space */
+    if (level==263){                                                                                                     /* SOL_PACKET */
+        if (opt==10){ if (!set) return -92; int v=(val&&uptr_ok((void*)val,4))?*(int*)val:0; return v==1?0:-EINVAL; }          /* PACKET_VERSION: TPACKET_V2 (= 1; V1 = 0, V3 = 2) only */
+        if (opt==11 && !set){                                                                                           /* PACKET_HDRLEN(version) */
+            if (!val||!uptr_ok((void*)val,4)) return -EFAULT; if (*(int*)val!=1) return -EINVAL; *(int*)val=52; if (lenp&&uptr_ok((void*)lenp,4)) *(uint32_t*)lenp=4; return 0; }
+        if (opt==5 && set){                                                                                              /* PACKET_RX_RING(tpacket_req) */
+            if (s->fam!=17) return -ENOPROTOOPT; if (!val||!uptr_ok((void*)val,16)) return -EFAULT;
+            uint32_t *rq=(uint32_t*)val; uint32_t bs=rq[0], bn=rq[1], fs=rq[2], fn=rq[3];
+            if (s->ring_raw){ kfree(s->ring_raw); s->ring_raw=NULL; s->ring=NULL; }
+            if (!bn && !fn) return 0;                                                                                    /* tear down */
+            if (!bs || (bs&4095) || fs<TP_MAC+64 || (fs&15) || fs>bs || bs/fs*bn!=fn || (uint64_t)bs*bn>(8u<<20)) return -EINVAL;
+            uint32_t total=bs*bn; uint8_t *raw=kzalloc(total+PAGE_SIZE); if(!raw) return -ENOMEM;
+            s->ring_raw=raw; s->ring=(uint8_t*)(((uint32_t)raw+PAGE_SIZE-1)&~(PAGE_SIZE-1)); s->ring_len=total; s->ring_frames=fn; s->ring_fsize=fs; s->ring_head=0;
+            if (s->q){ while (s->q){ struct pkt *k=s->q; s->q=k->next; kfree(k); } s->qt=NULL; s->qn=0; }
+            return 0; }
+        if (opt==6 && set) return -92;
+        if (!set && opt==6){ if (val&&lenp&&uptr_ok((void*)val,8)&&uptr_ok((void*)lenp,4)){ ((uint32_t*)val)[0]=s->tp_packets; ((uint32_t*)val)[1]=s->tp_drops; s->tp_packets=0; s->tp_drops=0; *(uint32_t*)lenp=8; } return 0; }   /* PACKET_STATISTICS */
+        if (opt==13 && set) return -92;                                                                                  /* TX_RING: not supported */
+        return 0;                                                                                                        /* ADD/DROP_MEMBERSHIP, AUXDATA, ORIGDEV, RESERVE, TIMESTAMP: accepted */
+    }
     if (!set && level==1 && opt==4){ if (val&&lenp&&uptr_ok((void*)val,4)&&uptr_ok((void*)lenp,4)){ *(int*)val=s->err; s->err=0; *(uint32_t*)lenp=4; } return 0; }
     if (!set && level==1 && opt==3){ if (val&&lenp&&uptr_ok((void*)val,4)&&uptr_ok((void*)lenp,4)){ *(int*)val=s->type; *(uint32_t*)lenp=4; } return 0; }
     return 0;
+}
+
+/* ============================ AF_PACKET (link-layer sockets) ============================ */
+/* ifindex 1 = lo, 2 = eth0. SOCK_RAW sockets see and send whole Ethernet frames, SOCK_DGRAM ones the payload only. */
+/* TPACKET_V2 frame: 32-byte tpacket2_hdr, sockaddr_ll at +32, Ethernet frame at tp_mac (+64). Status 0 = kernel owns it, 1 = user. */
+static void ring_put(struct nsock *s, const uint8_t *f, int len, uint16_t et, int pkttype, int ifindex){
+    uint8_t *fr=s->ring+(size_t)s->ring_head*s->ring_fsize;
+    if (*(volatile uint32_t*)fr!=0){ s->tp_drops++; return; }               /* user has not released this frame yet */
+    uint32_t room=s->ring_fsize-TP_MAC; uint32_t sn=(uint32_t)len<room?(uint32_t)len:room;
+    memcpy(fr+TP_MAC,f,sn);
+    uint8_t *sl=fr+32; memset(sl,0,20); *(uint16_t*)sl=17; *(uint16_t*)(sl+2)=htons(et); *(int*)(sl+4)=ifindex; *(uint16_t*)(sl+8)=(ifindex==1)?772:1; sl[10]=(uint8_t)pkttype; sl[11]=6; memcpy(sl+12,f+6,6);
+    *(uint32_t*)(fr+4)=(uint32_t)len; *(uint32_t*)(fr+8)=sn; *(uint16_t*)(fr+12)=TP_MAC; *(uint16_t*)(fr+14)=TP_MAC+14;
+    *(uint32_t*)(fr+16)=unix_now(); *(uint32_t*)(fr+20)=(ticks%100)*10000000u; *(uint32_t*)(fr+24)=0;
+    *(volatile uint32_t*)fr=1;                                                /* TP_STATUS_USER: publish last */
+    s->ring_head=(s->ring_head+1)%s->ring_frames; s->tp_packets++;
+    wakeup(s); wakeup(&poll_chan);
+}
+static void packet_tap(const uint8_t *f, int len, int pkttype, int ifindex){
+    if (len<14) return;
+    uint16_t et=(f[12]<<8)|f[13];
+    for (int i=0;i<MAXS;i++){
+        struct nsock *s=&socks[i];
+        if (!s->used || s->fam!=17) continue;
+        if (s->pproto!=3 && s->pproto!=et) continue;                         /* 3 = ETH_P_ALL */
+        if (s->ifindex && s->ifindex!=ifindex) continue;
+        if (s->ring){ ring_put(s,f,len,et,pkttype,ifindex); continue; }
+        queue_pkt(s,((uint32_t)et<<16)|((uint32_t)pkttype<<8)|(uint32_t)ifindex,0,f,len);
+    }
+}
+static int packet_send(struct nsock *s, const void *buf, int len, uint32_t addr, int alen){
+    int ifx=s->ifindex; uint16_t proto=(s->pproto==3)?0:s->pproto; uint8_t dmac[6]={0,0,0,0,0,0};
+    if (addr){
+        if (alen<12 || !uptr_ok((void*)addr,alen<20?alen:20)) return -EFAULT;
+        const uint8_t *a=(const uint8_t*)addr;
+        if (*(uint16_t*)a!=17) return -EAFNOSUPPORT;
+        uint16_t pr=ntohs(*(uint16_t*)(a+2)); if (pr) proto=pr;
+        int ix=*(int*)(a+4); if (ix) ifx=ix;
+        if (alen>=20 && a[11]>=6) memcpy(dmac,a+12,6);
+    }
+    if (ifx<1 || ifx>2) return -ENODEV;
+    if (len>1514 || len<=0) return -90;
+    uint8_t fr[1600]; const uint8_t *frame; int fl;
+    if (s->type==SOCK_RAW){ if (len<14) return -EINVAL; frame=buf; fl=len; }
+    else {
+        if (!proto) return -EINVAL;
+        memcpy(fr,dmac,6); memcpy(fr+6,my_mac,6); fr[12]=proto>>8; fr[13]=proto&0xFF; memcpy(fr+14,buf,len); frame=fr; fl=len+14;
+    }
+    if (ifx==1){                                         /* loopback: only IPv4 makes sense there */
+        if (fl>14 && ((frame[12]<<8)|frame[13])==0x0800) lo_inject(frame+14,fl-14);
+        return len;
+    }
+    if (!nic_ok) return -ENODEV;
+    nic_send(frame,fl); return len;
+}
+static void putsll(uint32_t addr, uint32_t lenp, struct pkt *k){
+    if (!addr||!lenp||!uptr_ok((void*)lenp,4)||*(uint32_t*)lenp<20||!uptr_ok((void*)addr,20)) return;
+    uint8_t *a=(uint8_t*)addr; memset(a,0,20);
+    *(uint16_t*)a=17; *(uint16_t*)(a+2)=htons((uint16_t)(k->src>>16)); *(int*)(a+4)=(int)(k->src&0xFF);
+    *(uint16_t*)(a+8)=((k->src&0xFF)==1)?772:1; a[10]=(uint8_t)((k->src>>8)&0xFF); a[11]=6; memcpy(a+12,k->data+6,6);
+    *(uint32_t*)lenp=20;
+}
+
+/* ============================ AF_NETLINK / NETLINK_ROUTE ============================ */
+/* Enough of rtnetlink for getifaddrs(), if_nameindex(), `ip`, and route lookups (nmap): link/address/route dumps and RTM_GETROUTE. */
+static uint8_t nlb[4096]; static int nll;
+static void nl16(int o, uint16_t v){ memcpy(nlb+o,&v,2); }
+static void nl32(int o, uint32_t v){ memcpy(nlb+o,&v,4); }
+static int nl_begin(uint16_t type, uint16_t flags, uint32_t seq, uint32_t pid, int payload){
+    int o=nll; if (o+16+payload>(int)sizeof nlb) return -1;
+    memset(nlb+o,0,16+payload); nl16(o+4,type); nl16(o+6,flags); nl32(o+8,seq); nl32(o+12,pid); nll+=16+payload; return o;
+}
+static void nl_attr(uint16_t type, const void *d, int dl){
+    int o=nll, sz=(4+dl+3)&~3; if (o+sz>(int)sizeof nlb) return;
+    memset(nlb+o,0,sz); nl16(o,(uint16_t)(4+dl)); nl16(o+2,type); memcpy(nlb+o+4,d,dl); nll+=sz;
+}
+static void nl_end(int m){ nl32(m,(uint32_t)(nll-m)); }
+static int prefix_len(uint32_t mask){ int n=0; while (mask&0x80000000u){ n++; mask<<=1; } return n; }
+static void nl_link(int idx, uint16_t fl, uint32_t seq, uint32_t pid){
+    int lo=(idx==1);
+    int m=nl_begin(16,fl,seq,pid,16); if (m<0) return;           /* RTM_NEWLINK */
+    nl16(m+16+2,lo?772:1); nl32(m+16+4,(uint32_t)idx);
+    nl32(m+16+8, lo?(1|8|0x40):(1|2|0x40|0x1000));              /* UP|LOOPBACK|RUNNING  /  UP|BROADCAST|RUNNING|MULTICAST */
+    nl32(m+16+12,0xFFFFFFFFu);
+    uint8_t z[6]={0,0,0,0,0,0}, bc[6]={0xff,0xff,0xff,0xff,0xff,0xff};
+    nl_attr(1,lo?z:my_mac,6); nl_attr(2,lo?z:bc,6); nl_attr(3,lo?"lo":"eth0",lo?3:5);
+    uint32_t mtu=lo?65536:1500; nl_attr(4,&mtu,4); uint8_t op=lo?0:6; if (!lo) op=6; else op=0; nl_attr(16,&op,1);
+    nl_end(m);
+}
+static void nl_addr(int idx, uint16_t fl, uint32_t seq, uint32_t pid){
+    int lo=(idx==1); uint32_t ip=htonl(lo?0x7F000001u:my_ip), bcast=htonl(lo?0:(my_ip|~my_mask));
+    int m=nl_begin(20,fl,seq,pid,8); if (m<0) return;           /* RTM_NEWADDR */
+    nlb[m+16]=2; nlb[m+17]=(uint8_t)(lo?8:prefix_len(my_mask)); nlb[m+19]=lo?254:0; nl32(m+16+4,(uint32_t)idx);
+    nl_attr(1,&ip,4); nl_attr(2,&ip,4); nl_attr(3,lo?"lo":"eth0",lo?3:5); if (!lo) nl_attr(4,&bcast,4);
+    nl_end(m);
+}
+static void nl_route(uint16_t fl, uint32_t seq, uint32_t pid, uint32_t dst, int dlen, int oif, uint32_t gw, uint32_t pref, int proto, int scope, int type){
+    int m=nl_begin(24,fl,seq,pid,12); if (m<0) return;           /* RTM_NEWROUTE */
+    nlb[m+16]=2; nlb[m+17]=(uint8_t)dlen; nlb[m+20]=254; nlb[m+21]=(uint8_t)proto; nlb[m+22]=(uint8_t)scope; nlb[m+23]=(uint8_t)type;
+    uint32_t t=254; nl_attr(15,&t,4);
+    if (dlen){ uint32_t d=htonl(dst); nl_attr(1,&d,4); }
+    nl_attr(4,&oif,4);
+    if (pref){ uint32_t pf=htonl(pref); nl_attr(7,&pf,4); }
+    if (gw){ uint32_t g=htonl(gw); nl_attr(5,&g,4); }
+    nl_end(m);
+}
+static int nl_send(struct nsock *s, const uint8_t *req, int len){
+    if (len<16) return -EINVAL;
+    uint16_t type=*(const uint16_t*)(req+4), flags=*(const uint16_t*)(req+6); uint32_t seq=*(const uint32_t*)(req+8);
+    uint32_t pid=s->nlpid?s->nlpid:(uint32_t)current->tgid; int dump=(flags&0x300)==0x300;
+    nll=0; int ok=1, err=0;
+    int nifs=nic_ok?2:1;
+    if (type==18 && dump){ for (int i=1;i<=nifs;i++) nl_link(i,2,seq,pid); }                       /* RTM_GETLINK */
+    else if (type==22 && dump){ for (int i=1;i<=nifs;i++) nl_addr(i,2,seq,pid); }                  /* RTM_GETADDR */
+    else if (type==26 && dump){                                                                    /* RTM_GETROUTE dump */
+        if (nic_ok){
+            if (my_gw) nl_route(2,seq,pid,0,0,2,my_gw,0,3,0,1);
+            nl_route(2,seq,pid,my_ip&my_mask,prefix_len(my_mask),2,0,my_ip,2,253,1);
+        }
+        nl_route(2,seq,pid,0x7F000000u,8,1,0,0x7F000001u,2,253,2);
+    }
+    else if (type==26){                                                                            /* route lookup for one destination */
+        uint32_t dst=0; int have=0;
+        for (int o=28; o+4<=len; ){ uint16_t al=*(const uint16_t*)(req+o), at=*(const uint16_t*)(req+o+2); if (al<4||o+al>len) break;
+            if (at==1 && al>=8){ memcpy(&dst,req+o+4,4); dst=ntohl(dst); have=1; } o+=(al+3)&~3; }
+        if (!have) { ok=0; err=-EINVAL; }
+        else if (is_local(dst)) nl_route(0,seq,pid,dst,32,1,0,dst,2,254,2);
+        else if (!nic_ok) { ok=0; err=-101; }                                                       /* ENETUNREACH */
+        else if ((dst&my_mask)==(my_ip&my_mask)) nl_route(0,seq,pid,dst,32,2,0,my_ip,2,253,1);
+        else nl_route(0,seq,pid,dst,32,2,my_gw,my_ip,3,0,1);
+    }
+    else { ok=0; err=-95; }                                                                        /* EOPNOTSUPP */
+    if (ok && dump){ int m=nl_begin(3,2,seq,pid,4); if (m>=0) nl_end(m); }                         /* NLMSG_DONE */
+    else if (!ok || (flags&4)){                                                                    /* NLMSG_ERROR: errno or ACK */
+        if (!ok) nll=0;
+        int m=nl_begin(2,0,seq,pid,20); if (m>=0){ nl32(m+16,(uint32_t)(ok?0:err)); memcpy(nlb+m+20,req,16); nl_end(m); }
+    }
+    if (nll) queue_pkt(s,0,0,nlb,nll);
+    return len;
+}
+static void putnl(uint32_t addr, uint32_t lenp){
+    if (!addr||!lenp||!uptr_ok((void*)lenp,4)||*(uint32_t*)lenp<12||!uptr_ok((void*)addr,12)) return;
+    memset((void*)addr,0,12); *(uint16_t*)addr=16; *(uint32_t*)lenp=12;
 }
 static int tcp_wait_readable(struct file *f, struct nsock *s){
     uint32_t fl=irq_save();
@@ -531,11 +737,15 @@ int net_recvfrom(struct file *f, void *buf, int len, uint32_t addr, uint32_t len
         sleep_on(s);
     }
     struct pkt *k=s->q; s->q=k->next; if(!s->q) s->qt=NULL; s->qn--; irq_restore(fl);
-    int n=k->len<len?k->len:len; memcpy(buf,k->data,n);
-    putsin(addr,lenp,k->src,k->sport); kfree(k); return n;
+    int off=(s->fam==17 && s->type==SOCK_DGRAM)?14:0;       /* SOCK_DGRAM packet sockets hand out the payload only */
+    int avail=k->len-off; int n=avail<len?avail:len; memcpy(buf,k->data+off,n);
+    if (s->fam==17) putsll(addr,lenp,k); else if (s->fam==16) putnl(addr,lenp); else putsin(addr,lenp,k->src,k->sport);
+    kfree(k); return n;
 }
 int net_sendto(struct file *f, const void *buf, int len, uint32_t addr, int alen){
     struct nsock *s=S(f);
+    if (s->fam==17) return packet_send(s,buf,len,addr,alen);
+    if (s->fam==16) return nl_send(s,buf,len);
     if (s->type==SOCK_STREAM){
         if (s->state==TS_SYN_SENT||s->state==TS_SYN_RCVD||s->state==TS_LISTEN) return -ENOTCONN;
         if (s->state!=TS_ESTAB && s->state!=TS_CLOSE_WAIT){ return s->err?-s->err:-EPIPE; }
@@ -567,10 +777,22 @@ int net_sendto(struct file *f, const void *buf, int len, uint32_t addr, int alen
         return ip_output(is_local(dip)?dip:my_ip,dip,1,m,len)<0?-113:len;
     }
     if (s->type==SOCK_RAW){
-        if (len<8||len>1480) return -EINVAL;
+        if (s->hdrincl){                                              /* IP_HDRINCL / IPPROTO_RAW: the caller built the IP header */
+            if (len<20||len>1500) return -EINVAL;
+            uint8_t m[1500]; memcpy(m,buf,len);
+            int ihl=(m[0]&15)*4; if ((m[0]>>4)!=4 || ihl<20 || ihl>len) return -EINVAL;
+            m[2]=len>>8; m[3]=len&0xFF;                               /* the kernel always writes the total length and checksum */
+            uint32_t sip; memcpy(&sip,m+12,4); if (!sip){ uint32_t d2; memcpy(&d2,m+16,4); uint32_t sv=htonl(is_local(ntohl(d2))?ntohl(d2):my_ip); memcpy(m+12,&sv,4); }
+            if (!m[4] && !m[5]){ uint16_t id=++ip_id; m[4]=id>>8; m[5]=id&0xFF; }
+            if (!m[8]) m[8]=64;
+            uint32_t d3; memcpy(&d3,m+16,4); uint32_t dst=ntohl(d3);
+            m[10]=m[11]=0; uint16_t c=csum(m,ihl,0); m[10]=c>>8; m[11]=c&0xFF;
+            int r=ip_send_packet(m,len,dst); return r<0?r:len;
+        }
+        if (len<1||len>1480) return -EINVAL;
         uint8_t m[1500]; memcpy(m,buf,len);
-        if (m[0]==8){ m[2]=m[3]=0; uint16_t c=csum(m,len,0); m[2]=c>>8; m[3]=c&0xFF; }
-        return ip_output(is_local(dip)?dip:my_ip,dip,1,m,len)<0?-113:len;
+        if (s->proto==1 && len>=8 && m[0]==8){ m[2]=m[3]=0; uint16_t c=csum(m,len,0); m[2]=c>>8; m[3]=c&0xFF; }
+        int r=ip_output(is_local(dip)?dip:my_ip,dip,s->proto,m,len); return r<0?-113:len;
     }
     if (!s->bound){ s->lport=alloc_port(); s->bound=1; }
     if (len>1472) return -90;
@@ -589,6 +811,10 @@ static int ns_poll(struct file *f){
         if (s->state==TS_CLOSED || (s->fin_rcvd&&!s->rxn)) m|=POLLHUP;
         if (s->state==TS_CLOSED && s->err) m|=8;
         return m;
+    }
+    if (s->ring){                                                    /* readable when any frame is waiting for the user (the reader lags behind our write position) */
+        for (uint32_t i=0;i<s->ring_frames;i++) if (*(volatile uint32_t*)(s->ring+(size_t)i*s->ring_fsize)&1) return POLLIN|POLLOUT;
+        return POLLOUT;
     }
     return (s->q?POLLIN:0)|POLLOUT;
 }
@@ -616,6 +842,7 @@ static void ns_close(struct file *f){
 static int ns_ioctl(struct file *f, uint32_t c, uint32_t a){
     struct nsock *s=S(f);
     if (c==0x5421){ int v=a; if (a>=USER_BASE && uptr_ok((void*)a,4)) v=*(int*)a; if(v) f->flags|=O_NONBLOCK; else f->flags&=~O_NONBLOCK; return 0; }
+    if (c==0x8906){ if(!uptr_ok((void*)a,8)) return -EFAULT; ((uint32_t*)a)[0]=unix_now(); ((uint32_t*)a)[1]=(ticks%100)*10000; return 0; }   /* SIOCGSTAMP */
     if (c==0x541B){ int n= s->type==SOCK_STREAM? (int)s->rxn : (s->q?s->q->len:0); if(uptr_ok((void*)a,4)) *(int*)a=n; return 0; }
     if (c==0x890B || c==0x890C){
         if(!uptr_ok((void*)a,56)) return -EFAULT; uint8_t *rt=(uint8_t*)a;
@@ -631,6 +858,7 @@ static int ns_ioctl(struct file *f, uint32_t c, uint32_t a){
             for (int i=0;i<2&&(n+32)<=cap;i++){ memset(o+n,0,32); strcpy((char*)o+n,nm[i]); *(uint16_t*)(o+n+16)=2; *(uint32_t*)(o+n+20)=htonl(ips[i]); n+=32; }
             ifc[0]=n; return 0; }
         if(!uptr_ok((void*)a,32)) return -EFAULT;
+        if (c==0x8910){ int ix=*(int*)((uint8_t*)a+16); if (ix==1){ memset((void*)a,0,16); strcpy((char*)a,"lo"); return 0; } if (ix==2 && nic_ok){ memset((void*)a,0,16); strcpy((char*)a,"eth0"); return 0; } return -ENODEV; }    /* SIOCGIFNAME */
         uint8_t *r=(uint8_t*)a; int lo=!strcmp((char*)r,"lo"); if (!lo && strcmp((char*)r,"eth0")) return -ENODEV;
         switch (c){
         case 0x8913: *(uint16_t*)(r+16)= lo? (1|8|0x40|0x80) : (1|2|0x40|0x80|0x1000); return 0;
@@ -642,6 +870,11 @@ static int ns_ioctl(struct file *f, uint32_t c, uint32_t a){
         case 0x8933: *(int*)(r+16)=lo?1:2; return 0;
         case 0x8916: if(!lo) my_ip=ntohl(*(uint32_t*)(r+20)); return 0;
         case 0x891c: if(!lo) my_mask=ntohl(*(uint32_t*)(r+20)); return 0;
+        case 0x8946: {                                              /* SIOCETHTOOL: only what libpcap probes */
+            uint32_t *e=(uint32_t*)*(uint32_t*)(r+16); if (!e || !uptr_ok(e,8)) return -EFAULT;
+            if (e[0]==0x41){                                        /* ETHTOOL_GET_TS_INFO: software timestamps only */
+                if (!uptr_ok(e,44)) return -EFAULT; memset(e+1,0,40); e[1]=(1<<3)|(1<<4)|(1<<5); e[2]=0xFFFFFFFFu; return 0; }
+            return -95; }                                           /* EOPNOTSUPP */
         case 0x8914: case 0x8917: case 0x8918: case 0x8922: return 0;
         }
     }
@@ -661,4 +894,13 @@ void net_proc_nex(char *o, int n){
         my_ip>>24,(my_ip>>16)&255,(my_ip>>8)&255,my_ip&255, my_mask>>24,(my_mask>>16)&255,(my_mask>>8)&255,my_mask&255,
         my_gw>>24,(my_gw>>16)&255,(my_gw>>8)&255,my_gw&255, my_dns>>24,(my_dns>>16)&255,(my_dns>>8)&255,my_dns&255,
         my_mac[0],my_mac[1],my_mac[2],my_mac[3],my_mac[4],my_mac[5]);
+}
+
+/* mmap() of a packet socket: map the receive ring into the process */
+int net_ring_map(struct file *f, uint32_t va, uint32_t len){
+    struct nsock *s=S(f);
+    if (s->fam!=17 || !s->ring) return -ENODEV;
+    if (len>s->ring_len) return -EINVAL;
+    for (uint32_t o=0;o<len;o+=PAGE_SIZE) vmm_map(current->pd,va+o,(uint32_t)s->ring+o,PTE_W|PTE_U|PTE_NOFREE);
+    return 0;
 }

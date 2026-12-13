@@ -91,6 +91,7 @@ static int do_unmap(uint32_t va, uint32_t len){
     }
     return 0;
 }
+int net_ring_map(struct file *f, uint32_t va, uint32_t len); int net_is_net(struct file *f);
 static int32_t do_mmap(uint32_t addr, uint32_t len, int prot, int flags, int fd, uint32_t off){
     (void)prot;
     len=(len+0xFFF)&~0xFFFu; if (!len) return -EINVAL;
@@ -109,6 +110,8 @@ static int32_t do_mmap(uint32_t addr, uint32_t len, int prot, int flags, int fd,
         for (uint32_t o=0;o<len && o<fbmax;o+=PAGE_SIZE) vmm_map(current->pd,va+o,fbi.phys+o,PTE_W|PTE_U|PTE_NOFREE|fb_pte_flags);
         return (int32_t)va;
     }
+    if (f && !f->ino && net_is_net(f)){                         /* packet socket ring */
+        int r=net_ring_map(f,va,len); if (r) return r; return (int32_t)va; }
     if (vmm_alloc_range(current->pd,va,len)) return -ENOMEM;
     if (f && f->ino && f->ino->type==T_REG){
         uint32_t o=off*4096u;

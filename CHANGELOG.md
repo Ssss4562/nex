@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added (raw networking)
+- **Raw IPv4 sockets** for every protocol (root only) with `IP_HDRINCL`/`IPPROTO_RAW`; **AF_PACKET** (`SOCK_RAW`/`SOCK_DGRAM`, bind to an interface, send and capture whole Ethernet frames incl. our own outgoing frames and a `lo` capture) with a **TPACKET_V2 receive ring** (`PACKET_RX_RING`, `mmap` of the ring, `PACKET_HDRLEN`); **AF_NETLINK/NETLINK_ROUTE** (link/address/route dumps and route lookups, so `getifaddrs()`, `if_nameindex()` and `ip` work); `SIOCGIFNAME`, `SIOCGSTAMP`, `SIOCETHTOOL` (timestamp info). Verified with libpcap through **nmap -sS / -sn** (tests: `tests/raw-sockets.c`, `tests/packet-ring.c`)
+
 ### Changed (network permissions)
 - Raw sockets need root; `bind` to ports below 1024 needs root; unprivileged ICMP echo ("ping") datagram sockets (`SOCK_DGRAM`+`IPPROTO_ICMP`) for everybody. `tests/net-perms.c`
 

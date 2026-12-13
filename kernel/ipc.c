@@ -118,7 +118,8 @@ static const struct fops sock_ops={sock_read,sock_write,sock_ioctl,sock_poll,soc
 
 int net_socket(int dom, int type, int proto, struct file **out);
 int sock_socket(int dom, int type, int proto, struct file **out){
-    if (dom==2) return net_socket(dom,type,proto,out);
+    if (dom==2||dom==16||dom==17) return net_socket(dom,type,proto,out);          /* AF_INET, AF_NETLINK, AF_PACKET */
+    if (dom==1 && (type&0xF)==2) return net_socket(2,type,0,out);   /* AF_UNIX datagram: only used by libc for interface ioctls (if_nametoindex); backed by a UDP socket */
     if (dom!=1 || (type&0xF)!=1) return -EAFNOSUPPORT;
     struct sock *s=kzalloc(sizeof *s); struct file *f=file_alloc();
     if(!s||!f) return -ENOMEM;
