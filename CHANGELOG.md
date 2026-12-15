@@ -22,6 +22,7 @@
 - **doas** (opendoas 6.8.2, `PKG_DOAS`): setuid privilege escalation configured by `/etc/doas.conf`, authenticates against `/etc/shadow`; covered by `tests/accounts.sh` (28 checks)
 
 ### Added (network tools)
+- **nginx 1.28.0** (`PKG_NGINX`, `third_party/nginx`): static i386 musl build (epoll, no PCRE/zlib), config in `/etc/nginx/nginx.conf`, site root `/usr/share/nginx/html`, listens on port 80 as root
 - **nmap 7.99** (`PKG_NMAP`, `third_party/nmap`): connect scans, ping, service detection and DNS work (nsock uses the new epoll). No raw sockets / netlink in the kernel yet, so it runs in unprivileged mode by default
 
 ### Added (users and permissions)
@@ -33,6 +34,7 @@
 - **User and group management**, Debian style: BusyBox rebuilt with the full applet set (`adduser`, `addgroup`, `deluser`, `delgroup`, `passwd`, `chpasswd`, `cryptpw`, `mkpasswd`, `su`, `login`, `getty`, `sulogin`, `vlock`, `setpriv`, `setuidgid`, ...; 392 applets, passwords hashed with SHA-512 by default) plus `/usr/sbin/usertool`, one binary dispatched on `argv[0]` that implements `useradd`, `usermod`, `userdel`, `groupadd`, `groupmod`, `groupdel` and `chage` over `/etc/passwd`, `/etc/group` and `/etc/shadow` (temp file + rename, so a crash never leaves half a database). Ships `/etc/shadow`, `/etc/login.defs`, `/etc/default/useradd` and `/etc/skel`; `wheel` moves to gid 998 because `uucp` already owns 10. New `docs/ACCOUNTS.md`, `user/musl/usertool.c`; `memtest` probe for the musl userland
 
 ### Fixed (kernel)
+- `ioctl(FIOASYNC)` returned `ENOTTY` on every descriptor; nginx 1.28 treats that as fatal in `ngx_spawn_process` and never forks its workers (the master silently spins in its SIGALRM retry loop). FIOASYNC is now accepted on all descriptor types (SIGIO plumbing itself is still unimplemented)
 - AF_UNIX sockets had a 4 KB queue and a non-blocking write could return short, which the X server and its clients both treat as a broken connection (`XIO: fatal IO error`); the queue is now 256 KB and a write that has already moved bytes waits for the reader instead of reporting a partial count
 - A 128 MB guest ran out of memory building the `XListFonts` reply (five 786 KB answers) and the X server died; `run.sh` now boots with 256 MB
 - `link(2)`/`linkat(2)` returned `EPERM`, so `passwd` could not keep its `/etc/passwd-` and `/etc/shadow-` backups; they are now served as a copy of the inode, since the VFS has no link counts. `setgroups` is accepted and `getgroups` reports an empty list, which is what `su` needs on a single-user kernel

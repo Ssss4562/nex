@@ -289,6 +289,7 @@ void syscall_dispatch(struct regs *r){
         if (b==0x5421){ int v=0; if(!uptr_ok((void*)c,4)){ret=-EFAULT;break;} v=*(int*)c; if(v) f->flags|=O_NONBLOCK; else f->flags&=~O_NONBLOCK; ret=0; break; }  /* FIONBIO */
         if (b==0x5451){ current->g->cloexec|=1ull<<a; ret=0; break; }                                                                                                   /* FIOCLEX */
         if (b==0x5450){ current->g->cloexec&=~(1ull<<a); ret=0; break; }                                                                                                /* FIONCLEX */
+        if (b==0x5452){ ret=0; break; }                                                                                                                                 /* FIOASYNC: accepted, no SIGIO plumbing yet (nginx 1.28 treats ENOTTY as fatal when spawning workers) */
         if (!f->ops||!f->ops->ioctl){ret=-ENOTTY;break;} ret=f->ops->ioctl(f,b,c); break; }
     case 55: case 221: { struct file *f=getf(a); if(!f){ret=-EBADF;break;}
         switch (b){
