@@ -41,3 +41,6 @@ nmap runs in privileged mode on the new raw sockets, AF_PACKET (TPACKET_V2 ring)
 
 ## opendoas 6.8.2 — third_party/doas
 https://github.com/Duncaen/OpenDoas (OpenBSD `doas` port). Built static against musl with `--without-pam --without-timestamp --with-shadow`. ISC/BSD licence, see `third_party/doas/LICENSE`. Setuid root via `rootfs-modes.txt`; default `/etc/doas.conf` lets the `wheel` group in (password required).
+
+## nginx 1.28.0 — third_party/nginx
+https://github.com/nginx/nginx (tag release-1.28.0), static i386 musl build: epoll + poll, no PCRE/zlib/SSL (rebuilt from source from the PR author's recipe; configure flags are in `tools/build_third_party.sh`). BSD-2-Clause, see `third_party/nginx/LICENSE`.

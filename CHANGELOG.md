@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added (web server)
+- **nginx 1.28.0** (`PKG_NGINX`, PR #3; binary rebuilt from source): worker runs as `nobody`, master as root for port 80; `ioctl(FIOASYNC)` accepted so nginx can fork its worker
+
 ### Added (virtual terminals and console)
 - **Virtual terminals**: six consoles (`/dev/tty1`..`tty6`, `/dev/tty0` = visible one) with their own screen, cursor, colours and tty. Switch with Alt+F1..F6 or Alt+Left/Right; `init` starts `getty`/`login` on tty2..tty4, tty1 stays the root shell (also the serial console)
 - **Scrollback**: Shift+PgUp/PgDn (half a screen), Shift+Home/End (top/bottom), 500 lines per console
