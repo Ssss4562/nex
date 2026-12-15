@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added (virtual terminals and console)
+- **Virtual terminals**: six consoles (`/dev/tty1`..`tty6`, `/dev/tty0` = visible one) with their own screen, cursor, colours and tty. Switch with Alt+F1..F6 or Alt+Left/Right; `init` starts `getty`/`login` on tty2..tty4, tty1 stays the root shell (also the serial console)
+- **Scrollback**: Shift+PgUp/PgDn (half a screen), Shift+Home/End (top/bottom), 500 lines per console
+- **Font scaling** for high-resolution screens (x2 from 1600 px, x3 from 3200 px wide, `fontscale=N` on the command line) and a larger cell grid (256x100)
+- **/dev/kmsg** now delivers the whole kernel log from its start as plain text and ends with EOF, so `more`, `less`, `grep`, `wc` work; `/dev/xconsole` stays the live tail; the log ring is 256 KB
+- `startx` starts the complete desktop (`nexdesk`: panel, wallpaper, icons, window manager, terminal) when it is installed
+
 ### Added (raw networking)
 - **Raw IPv4 sockets** for every protocol (root only) with `IP_HDRINCL`/`IPPROTO_RAW`; **AF_PACKET** (`SOCK_RAW`/`SOCK_DGRAM`, bind to an interface, send and capture whole Ethernet frames incl. our own outgoing frames and a `lo` capture) with a **TPACKET_V2 receive ring** (`PACKET_RX_RING`, `mmap` of the ring, `PACKET_HDRLEN`); **AF_NETLINK/NETLINK_ROUTE** (link/address/route dumps and route lookups, so `getifaddrs()`, `if_nameindex()` and `ip` work); `SIOCGIFNAME`, `SIOCGSTAMP`, `SIOCETHTOOL` (timestamp info). Verified with libpcap through **nmap -sS / -sn** (tests: `tests/raw-sockets.c`, `tests/packet-ring.c`)
 

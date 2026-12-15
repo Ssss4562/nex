@@ -38,6 +38,19 @@ static pid_t spawn_shell(void){
     }
     return p;
 }
+/* login prompts on the other virtual terminals (Alt+F2..Alt+F4); tty1 is the root shell */
+#define NGETTY 3
+static pid_t getty_pid[NGETTY]; static const char *getty_tty[NGETTY]={"tty2","tty3","tty4"};
+static const char *getty_path(void){ return access("/sbin/getty",X_OK)==0?"/sbin/getty":(access("/bin/getty",X_OK)==0?"/bin/getty":NULL); }
+static pid_t spawn_getty(int i){
+    const char *g=getty_path(); if (!g) return -1;
+    pid_t p=fork();
+    if (p==0){
+        char *av[]={(char*)g,"38400",(char*)getty_tty[i],NULL};
+        execve(g,av,envp); _exit(127);
+    }
+    return p;
+}
 static void shutdown_system(int act){
     printf("\n * Nex is shutting down...\n"); fflush(stdout);
     if (access("/sbin/openrc",X_OK)==0) run("/sbin/openrc","shutdown");
@@ -62,10 +75,12 @@ int main(void){
         run("/sbin/openrc","sysinit"); run("/sbin/openrc","boot"); run("/sbin/openrc","default");
     }
     pid_t sh=spawn_shell();
+    for (int i=0;i<NGETTY;i++) getty_pid[i]=spawn_getty(i);
     for (;;){
         if (want_action) shutdown_system(want_action);
         int st; pid_t p=waitpid(-1,&st,0);
         if (p<0){ if (errno==EINTR) continue; if (errno==ECHILD){ sh=spawn_shell(); sleep(1); } continue; }
         if (p==sh){ printf("\n[init] shell exited, restarting\n"); fflush(stdout); sh=spawn_shell(); }
+        for (int i=0;i<NGETTY;i++) if (p==getty_pid[i]){ sleep(1); getty_pid[i]=spawn_getty(i); }     /* a login terminal ended: show a new prompt */
     }
 }

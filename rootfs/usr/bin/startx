@@ -4,6 +4,8 @@
 export DISPLAY=:0
 export XLOCALEDIR=/usr/share/X11/locale
 export XFILESEARCHPATH='/usr/share/X11/app-defaults/%N%C:/usr/share/X11/app-defaults/%N'
+# the full desktop (panel, wallpaper and icons, window manager, terminal) when it is installed
+if [ -x /usr/bin/nexdesk ] && [ -x /bin/nxdesk ] && [ -x /bin/nxpanel ] && [ -z "$STARTX_PLAIN" ]; then exec /usr/bin/nexdesk "$@"; fi
 [ -x /usr/bin/Xfbdev ] || { echo "startx: /usr/bin/Xfbdev missing"; exit 1; }
 mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix
 rm -f /tmp/.X0-lock /tmp/.X11-unix/X0

@@ -77,7 +77,7 @@ int ksnprintf(char *buf, size_t n, const char *fmt, ...){
     va_list ap; va_start(ap,fmt); int r=kvsnprintf(buf,n,fmt,ap); va_end(ap); return r;
 }
 
-#define KLOG_SIZE 16384
+#define KLOG_SIZE 262144          /* 256 KB: a whole boot on real hardware (PCI, USB, ACPI, drivers) does not fit in 16 KB */
 static char klog[KLOG_SIZE]; static uint32_t klog_head, klog_len;
 uint32_t klog_total;
 void klog_put(char c){
@@ -85,6 +85,7 @@ void klog_put(char c){
     klog[(klog_head+klog_len)%KLOG_SIZE]=c;
     if (klog_len<KLOG_SIZE) klog_len++; else klog_head=(klog_head+1)%KLOG_SIZE;
 }
+uint32_t klog_oldest(void){ return klog_total-klog_len; }
 int klog_tail(uint32_t *pos, char *buf, int max){      /* bytes logged since *pos (advances it); lost data is skipped */
     uint32_t oldest=klog_total-klog_len; if (*pos<oldest) *pos=oldest;
     int n=0; while (n<max && *pos<klog_total){ buf[n++]=klog[(klog_head+(*pos-oldest))%KLOG_SIZE]; (*pos)++; }
