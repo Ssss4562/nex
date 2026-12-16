@@ -82,7 +82,8 @@ static void dhcp_input(const uint8_t *bp, int len){
 static void dhcp_tick(void){
     if (!nic_ok || dhcp_state>=3 || (int32_t)(ticks-dhcp_next)<0) return;
     if (dhcp_state==0){ dhcp_state=1; dhcp_xid=0x4E455800u^ticks^(my_mac[4]<<8)^my_mac[5]; }
-    if (dhcp_tries>=6){ dhcp_state=4; klogf("[dhcp] no answer, keeping static ip %u.%u.%u.%u/24 gw %u.%u.%u.%u\n",my_ip>>24,(my_ip>>16)&255,(my_ip>>8)&255,my_ip&255,my_gw>>24,(my_gw>>16)&255,(my_gw>>8)&255,my_gw&255); return; }
+    if (dhcp_tries>=6){ dhcp_state=1; dhcp_tries=0; dhcp_next=ticks+1000;       /* keep the fallback address for now, ask again in 10 s (the link may have come up late) */
+        klogf("[dhcp] no answer, using the static fallback ip %u.%u.%u.%u/24 gw %u.%u.%u.%u\n",my_ip>>24,(my_ip>>16)&255,(my_ip>>8)&255,my_ip&255,my_gw>>24,(my_gw>>16)&255,(my_gw>>8)&255,my_gw&255); return; }
     klogf("[dhcp] %s (try %d)\n",dhcp_state==1?"DISCOVER":"REQUEST",dhcp_tries+1);
     dhcp_send(dhcp_state==1?1:3); dhcp_tries++; dhcp_next=ticks+150;
 }

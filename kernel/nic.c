@@ -62,14 +62,38 @@ struct e_desc { uint32_t lo, hi; uint16_t len; uint8_t cso, cmd, status, css; ui
 static volatile uint8_t *e_mm; static struct e_desc *e_rx, *e_tx; static uint8_t *e_rxb[E_NRX], *e_txb[E_NTX]; static int e_rcur, e_tcur;
 static inline uint32_t er(uint32_t o){ return *(volatile uint32_t*)(e_mm+o); }
 static inline void ew(uint32_t o,uint32_t v){ *(volatile uint32_t*)(e_mm+o)=v; }
+static int e_pch;                                         /* ICH/PCH integrated MAC (82566..I219): shares the PHY with the management engine */
+static int e_is_pch(uint16_t d){
+    switch (d){
+    case 0x1049: case 0x104A: case 0x104B: case 0x104C: case 0x104D: case 0x10BD: case 0x10BF: case 0x10C0: case 0x10C2: case 0x10C3:   /* 82566, 82567 */
+    case 0x10CB: case 0x10CD: case 0x10CE: case 0x10DE: case 0x10DF: case 0x10E5: case 0x294C: case 0x10F5: case 0x10EA:                 /* ICH9/ICH10 */
+    case 0x1502: case 0x1503: case 0x153A: case 0x153B: case 0x155A: case 0x1559: case 0x15A0: case 0x15A1: case 0x15A2: case 0x15A3:      /* 82579, I217, I218 */
+    case 0x156F: case 0x1570: case 0x15B7: case 0x15B8: case 0x15B9: case 0x15BB: case 0x15BC: case 0x15BD: case 0x15BE:                 /* I219 (Skylake) */
+    case 0x15D6: case 0x15D7: case 0x15D8: case 0x15E3: return 1;                                                                        /* I219 (Kaby Lake, Cannon Lake) */
+    }
+    return 0;
+}
+static void e_dump(const char *why){
+    klogf("[net] e1000 %s: STATUS %08x CTRL %08x CTRL_EXT %08x RCTL %08x TCTL %08x FWSM %08x EXTCNF %08x ICR %08x\n",why,er(0x08),er(0x00),er(0x18),er(0x100),er(0x400),er(0x5B54),er(0xF00),er(0xC0));
+}
 static int e1000_init(struct pcidev *p, uint8_t *mac){
     uint32_t b=p->bar[0]; if ((b&1) || !(b&~0xFu)) return -1;
     if (((b>>1)&3)==2 && p->bar[1]) return -1;               /* 64-bit BAR above 4GB: unsupported */
     pci_enable(p,1,0); e_mm=(volatile uint8_t*)ioremap(b&~0xFu);
+    e_pch=e_is_pch(p->did);
     ew(0xD8,0xFFFFFFFF);                                      /* IMC: mask everything */
     ew(0x100,0); ew(0x400,0);                                 /* RCTL/TCTL off */
+    if (e_pch){                                               /* the PHY is shared with the management engine: take the software flag first */
+        int got=0; for (int i=0;i<1000 && !got;i++){ ew(0xF00,er(0xF00)|(1u<<5)); if (er(0xF00)&(1u<<5)) got=1; else udelay(1000); }
+        klogf("[net] %04x:%04x PCH MAC: software flag %s, FWSM %08x\n",p->vid,p->did,got?"acquired":"NOT acquired (the management engine holds the PHY)",er(0x5B54));
+    }
     ew(0x000,er(0x000)|(1u<<26)); udelay(20000);              /* CTRL.RST */
     for (int i=0;i<1000 && (er(0x000)&(1u<<26));i++) udelay(100);
+    if (e_pch){                                               /* wait for the NVM/PHY configuration to finish, then give the flag back */
+        int ok=0; for (int i=0;i<200 && !ok;i++){ if (er(0x08)&(1u<<9)) ok=1; else udelay(1000); }
+        ew(0x08,er(0x08)&~(1u<<9)); ew(0xF00,er(0xF00)&~(1u<<5));
+        klogf("[net] reset done, LAN_INIT_DONE %s\n",ok?"seen":"not seen");
+    }
     ew(0xD8,0xFFFFFFFF); (void)er(0xC0);
     ew(0x000,(er(0x000)|(1u<<6)|(1u<<5))&~((1u<<3)|(1u<<31)|(1u<<30)|(1u<<7)));   /* SLU | ASDE, no LRST/VME/PHY_RST */
     uint32_t lo=er(0x5400), hi=er(0x5404);
@@ -87,11 +111,25 @@ static int e1000_init(struct pcidev *p, uint8_t *mac){
     for (int i=0;i<E_NTX;i++){ e_txb[i]=dma_alloc(2048,16); if(!e_txb[i]) return -1; e_tx[i].lo=(uint32_t)e_txb[i]; e_tx[i].status=1; }
     ew(0x2800,(uint32_t)e_rx); ew(0x2804,0); ew(0x2808,E_NRX*16); ew(0x2810,0); ew(0x2818,E_NRX-1);
     ew(0x3800,(uint32_t)e_tx); ew(0x3804,0); ew(0x3808,E_NTX*16); ew(0x3810,0); ew(0x3818,0);
+    if (e_pch){                                               /* e1000_initialize_hw_bits_ich8lan() + descriptor write-back policy */
+        ew(0x18,er(0x18)|(1u<<22));
+        ew(0x3828,(er(0x3828)&~0x3F3F3F3Fu)|0x0101001F|(1u<<22));   /* TXDCTL0: granularity=desc, WTHRESH 1, PTHRESH 31 */
+        ew(0x3928,(er(0x3928)&~0x3F3F3F3Fu)|0x0101001F|(1u<<22));
+        uint32_t t0=er(0x3840)|(1u<<23)|(1u<<24)|(1u<<26)|(1u<<27); t0=(er(0x400)&0x10000000u)?(t0&~(1u<<28)):(t0|(1u<<28)); ew(0x3840,t0);
+        uint32_t t1=er(0x3940)|(1u<<24)|(1u<<26)|(1u<<30); t1=(er(0x400)&0x10000000u)?(t1&~(1u<<28)):(t1|(1u<<28)); ew(0x3940,t1);
+        ew(0x5008,er(0x5008)|(1u<<6)|(1u<<7));                       /* RFCTL: NFS write/read workaround off */
+    }
     ew(0x410,0x0060200A);                                     /* TIPG */
     ew(0x100,(1<<1)|(1<<15)|(1<<26));                         /* RCTL: EN | BAM | SECRC, 2048 byte buffers */
     ew(0x400,(1<<1)|(1<<3)|(0x0F<<4)|(0x40<<12));             /* TCTL: EN | PSP | CT | COLD */
     ew(0xD0,0x04|0x10|0x80);                                  /* IMS: LSC | RXDMT0 | RXT0 */
-    e_rcur=e_tcur=0; return 0;
+    e_rcur=e_tcur=0;
+    /* link: tell the user what the MAC/PHY say, it is the first thing to look at when a machine has no network */
+    int up=0; for (int i=0;i<3000 && !up;i++){ if (er(0x08)&2) up=1; else udelay(1000); }
+    uint32_t st=er(0x08);
+    klogf("[net] link %s%s (STATUS %08x)\n",up?"up, ":"DOWN after 3 s",up?(((st>>6)&3)==2?"1000 Mb/s":((st>>6)&3)==1?"100 Mb/s":"10 Mb/s"):"",st);
+    if (!up) e_dump("no link");
+    return 0;
 }
 static int e1000_tx(const uint8_t *f,int len){
     struct e_desc *d=&e_tx[e_tcur];
@@ -107,7 +145,7 @@ static void e1000_rx(void (*cb)(const uint8_t*,int)){
         d->status=0; MB(); ew(0x2818,e_rcur); e_rcur=(e_rcur+1)%E_NRX;
     }
 }
-static void e1000_ack(void){ (void)er(0xC0); }
+static void e1000_ack(void){ uint32_t icr=er(0xC0); if (icr&4) klogf("[net] link %s (STATUS %08x)\n",(er(0x08)&2)?"up":"down",er(0x08)); }
 
 #endif
 #if CONFIG_NIC_RTL8169
