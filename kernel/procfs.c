@@ -33,6 +33,8 @@ void acpi_proc_battery(char*,int); void acpi_proc_ac(char*,int); void acpi_proc_
 static void g_acpi_battery(char *o,int n){ acpi_proc_battery(o,n); } static void g_acpi_ac(char *o,int n){ acpi_proc_ac(o,n); }
 static void g_acpi_thermal(char *o,int n){ acpi_proc_thermal(o,n); } static void g_acpi_devices(char *o,int n){ acpi_proc_devices(o,n); }
 static void g_cmdline(char *o,int n){ ksnprintf(o,n,"%s\n",cmdline_all()); }
+static int sysrq_write(struct file *f, const void *buf, size_t n){ (void)f; if (!n) return 0; if (!uptr_ok(buf,1)) return -EFAULT; sysrq_trigger(((const char*)buf)[0]); return (int)n; }
+static const struct fops ops_sysrq={NULL,sysrq_write,NULL,NULL,NULL};
 static void g_loadavg(char *o,int n){ ksnprintf(o,n,"0.00 0.00 0.00 1/1 1\n"); }
 static void g_filesystems(char *o,int n){ ksnprintf(o,n,"nodev\tproc\nnodev\ttmpfs\nnodev\tdevtmpfs\n"); }
 
@@ -107,7 +109,7 @@ void proc_init(void){
     mk(proc_root,"version",T_REG,&ops_version,NULL); mk(proc_root,"cpuinfo",T_REG,&ops_cpuinfo,NULL);
     mk(proc_root,"mounts",T_REG,&ops_mounts,NULL); mk(proc_root,"stat",T_REG,&ops_stat,NULL);
     { struct inode *nd=mk(proc_root,"net",T_DIR,NULL,NULL); mk(nd,"dev",T_REG,&ops_netdev,NULL); mk(nd,"route",T_REG,&ops_netroute,NULL); mk(nd,"nex",T_REG,&ops_nexnet,NULL); }
-    mk(proc_root,"pci",T_REG,&ops_pci,NULL); mk(proc_root,"cmdline",T_REG,&ops_cmdline,NULL);
+    mk(proc_root,"pci",T_REG,&ops_pci,NULL); mk(proc_root,"cmdline",T_REG,&ops_cmdline,NULL); { struct inode *sq=mk(proc_root,"sysrq-trigger",T_REG,&ops_sysrq,NULL); if (sq) sq->mode=0200; }
     { struct inode *ad=mk(proc_root,"acpi",T_DIR,NULL,NULL); mk(ad,"battery",T_REG,&ops_acpi_battery,NULL); mk(ad,"ac",T_REG,&ops_acpi_ac,NULL); mk(ad,"thermal",T_REG,&ops_acpi_thermal,NULL); mk(ad,"devices",T_REG,&ops_acpi_devices,NULL); }
     mk(proc_root,"loadavg",T_REG,&ops_loadavg,NULL); mk(proc_root,"filesystems",T_REG,&ops_filesystems,NULL);
 }

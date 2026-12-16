@@ -87,14 +87,15 @@ void isr_handler(struct regs *r){
         if (irq==0 && ((r->cs&3)==3 || current==tasks[0])) schedule();
     } else {
         uint32_t cr2=0; asm volatile("mov %%cr2,%0":"=r"(cr2));
+        if (r->int_no==2 || r->int_no==18) panic_regs(r->int_no==2?"NMI: hardware error or unknown reason":"Machine check exception",r);
         if ((r->cs&3)==3 && current && current->pid>0){
             kprintf("\x1b[1;31m[%s] pid %d: %s at eip=%p addr=%p -- killed\x1b[0m\n",
                     current->name, current->pid, r->int_no<20?exc_names[r->int_no]:"exception", r->eip, cr2);
             do_exit_sig(11);
         }
-        kprintf("\n\x1b[1;31mKERNEL EXCEPTION %d (%s) err=%x eip=%p cr2=%p\x1b[0m\n",
-                r->int_no, r->int_no<20?exc_names[r->int_no]:"?", r->err, r->eip, cr2);
-        panic("unhandled kernel exception");
+        { static char why[80];
+          ksnprintf(why,sizeof why,"%s in kernel mode (exception %d)",r->int_no<20?exc_names[r->int_no]:"Unhandled exception",r->int_no);
+          panic_regs(why,r); }
     }
     if ((r->cs&3)==3 && current){
         if (current->killed) do_exit_sig(current->kill_sig ? current->kill_sig : 9);

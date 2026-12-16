@@ -143,6 +143,7 @@ int futex_wake_addr(uint32_t *pd, uint32_t addr, int count, uint32_t bits){
 /* the last thread of a process finished: release the shared resources and tell the parent */
 static void process_finish(struct task *me){
     struct grp *g=me->g; struct task *leader=g->leader;
+    if (leader->pid==1) panicf("Attempted to kill init! exitcode=0x%08x",(uint32_t)g->gexit);
     console_owner_exit(leader->pid);
     for (int i=0;i<NOFILE;i++) if (g->fds[i]){ file_put(g->fds[i]); g->fds[i]=NULL; }
     if (me->pd!=kernel_pd){ uint32_t *old=me->pd; me->pd=kernel_pd; load_cr3((uint32_t)kernel_pd); vmm_free(old); }

@@ -501,7 +501,7 @@ void syscall_dispatch(struct regs *r){
     }
     r->eax=(uint32_t)ret;
 #if CONFIG_BOOT_TRACE
-    { static int nsc; if (nsc<24 && current && current->pid>=1){ nsc++; klogf("[sc] pid %d %s: syscall %u(%x,%x,%x) = %d\n",current->pid,current->name,n,a,b,c,ret); } }
+    { static int nsc; if (nsc<24 && current && current->pid>=1 && cmdline_has("debug")){ nsc++; klogf("[sc] pid %d %s: syscall %u(%x,%x,%x) = %d\n",current->pid,current->name,n,a,b,c,ret); } }
 #endif
 #if CONFIG_HEAP_DEBUG
     { static int hc_done; static uint32_t hc_n; extern int heap_corrupt(void); extern uint32_t heap_bad_addr; if (!hc_done && (++hc_n&63)==0 && heap_corrupt()){ hc_done=1; { uint32_t sp; asm volatile("mov %%esp,%0":"=r"(sp)); klogf("[heap] CORRUPTED after syscall %u(%x,%x,%x,%x)=%d in pid %d %s; bad header at %08x (heap %08x..), kstack %08x-%08x, esp %08x (depth %u bytes)\n",n,a,b,c,d,ret,current->pid,current->name,heap_bad_addr,(uint32_t)0,(uint32_t)current->kstack,(uint32_t)current->kstack+KSTACK,sp,(uint32_t)current->kstack+KSTACK-sp); } } }

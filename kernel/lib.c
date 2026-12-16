@@ -112,8 +112,3 @@ void klogf(const char *fmt, ...){
     if (klog_quiet && !strstr(b,"ERROR") && !strstr(b,"WARN") && !strstr(b,"FATAL") && !strstr(b,"fail") && !strstr(b,"EXCEPTION")) return;
     console_write(b,n);
 }
-void panic(const char *msg){
-    asm volatile("cli");
-    kprintf("\x1b[1;31m*** KERNEL PANIC: %s\x1b[0m\n", msg);
-    for(;;) asm volatile("hlt");
-}

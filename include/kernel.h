@@ -84,6 +84,12 @@ void kprintf(const char *fmt, ...);
 void klog_put(char c);
 int klog_read(char *buf, int max);
 void panic(const char *msg) __attribute__((noreturn));
+void panicf(const char *fmt, ...) __attribute__((noreturn));
+void panic_regs(const char *msg, struct regs *r) __attribute__((noreturn));
+int kernel_panicking(void);
+void sysrq_trigger(char k);
+#define BUG() panicf("BUG at %s:%d (%s)",__FILE__,__LINE__,__func__)
+#define BUG_ON(c) do { if (c) BUG(); } while (0)
 
 /* memory */
 void pmm_init(uint32_t mem_top);

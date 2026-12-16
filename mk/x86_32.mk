@@ -17,13 +17,22 @@ build/%.o: %.S
 	@mkdir -p $(dir $@)
 	$(CC) -m32 -c -o $@ $<
 $(KOBJ): include/generated/autoconf.h
-build/nex.bin: $(KOBJ) linker.ld
+# Two-pass link: the first pass has no symbol table, `nm` of it feeds tools/mkksyms.py, the second pass adds the table (it only
+# contributes .rodata, so the code addresses are the same in both). The panic/oops backtrace uses it to print function names.
+build/nex0.bin: $(KOBJ) linker.ld
 	ld -m elf_i386 -T linker.ld -z noexecstack -o $@ $(KOBJ)
+build/ksyms.c: build/nex0.bin tools/mkksyms.py
+	nm -n build/nex0.bin > build/nex0.nm
+	python3 tools/mkksyms.py build/nex0.nm > $@
+build/ksyms.o: build/ksyms.c
+	$(CC) -m32 -ffreestanding -fno-pic -fno-pie -O1 -c -o $@ $<
+build/nex.bin: $(KOBJ) build/ksyms.o linker.ld
+	ld -m elf_i386 -T linker.ld -z noexecstack -o $@ $(KOBJ) build/ksyms.o
 build/initrd_blob.o: build/initrd.img
 	ld -m elf_i386 -r -b binary -o $@ build/initrd.img
 # kernel with the initrd linked in: no boot-loader module needed (works around loaders such as Ventoy that deliver the module damaged)
-build/nex-full.bin: $(KOBJ) build/initrd_blob.o linker.ld
-	ld -m elf_i386 -T linker.ld -z noexecstack -o $@ $(KOBJ) build/initrd_blob.o
+build/nex-full.bin: $(KOBJ) build/ksyms.o build/initrd_blob.o linker.ld
+	ld -m elf_i386 -T linker.ld -z noexecstack -o $@ $(KOBJ) build/ksyms.o build/initrd_blob.o
 clean:
 	rm -rf build
 
