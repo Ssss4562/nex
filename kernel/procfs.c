@@ -28,14 +28,22 @@ static void g_cpuinfo(char *o,int n){
     ksnprintf(o,n,"processor\t: 0\nvendor_id\t: %s\ncpu family\t: 6\nmodel name\t: %s\ncpu MHz\t\t: 0.000\nflags\t\t: fpu pse tsc\n",v,*m?m:"i686");
 }
 static void g_mounts(char *o,int n){ ksnprintf(o,n,"rootfs / rootfs rw 0 0\nproc /proc proc rw 0 0\ntmpfs /tmp tmpfs rw 0 0\ndevtmpfs /dev devtmpfs rw 0 0\n"); }
-static void g_stat(char *o,int n){ ksnprintf(o,n,"cpu  %u 0 0 %u 0 0 0 0 0 0\ncpu0 %u 0 0 %u 0 0 0 0 0 0\nbtime %u\nprocesses 1\n",ticks/2,ticks/2,ticks/2,ticks/2,boot_time); }
+static void g_stat(char *o,int n){
+    uint32_t idle=tasks[0]?tasks[0]->cpu_ticks:0, busy=0, run=0, procs=0;
+    for (int i=1;i<NTASK;i++){ struct task *t=tasks[i]; if (!t || t->state==T_UNUSED) continue; busy+=t->cpu_ticks; if (t->pid==t->tgid) procs++; if (t->state==T_RUN) run++; }
+    ksnprintf(o,n,"cpu  %u 0 0 %u 0 0 0 0 0 0\ncpu0 %u 0 0 %u 0 0 0 0 0 0\nintr 0\nctxt %u\nbtime %u\nprocesses %u\nprocs_running %u\nprocs_blocked 0\n",busy,idle,busy,idle,ctxt_switches,boot_time,procs,run?run:1);
+}
 void acpi_proc_battery(char*,int); void acpi_proc_ac(char*,int); void acpi_proc_thermal(char*,int); void acpi_proc_devices(char*,int);
 static void g_acpi_battery(char *o,int n){ acpi_proc_battery(o,n); } static void g_acpi_ac(char *o,int n){ acpi_proc_ac(o,n); }
 static void g_acpi_thermal(char *o,int n){ acpi_proc_thermal(o,n); } static void g_acpi_devices(char *o,int n){ acpi_proc_devices(o,n); }
 static void g_cmdline(char *o,int n){ ksnprintf(o,n,"%s\n",cmdline_all()); }
 static int sysrq_write(struct file *f, const void *buf, size_t n){ (void)f; if (!n) return 0; if (!uptr_ok(buf,1)) return -EFAULT; sysrq_trigger(((const char*)buf)[0]); return (int)n; }
 static const struct fops ops_sysrq={NULL,sysrq_write,NULL,NULL,NULL};
-static void g_loadavg(char *o,int n){ ksnprintf(o,n,"0.00 0.00 0.00 1/1 1\n"); }
+static void g_loadavg(char *o,int n){
+    uint32_t run=0, tot=0; for (int i=1;i<NTASK;i++){ struct task *t=tasks[i]; if (t && t->state!=T_UNUSED && t->state!=T_ZOMBIE){ tot++; if (t->state==T_RUN) run++; } }
+    #define LA(x) (x)>>11,(((x)&2047)*100)>>11
+    ksnprintf(o,n,"%u.%02u %u.%02u %u.%02u %u/%u %d\n",LA(avenrun[0]),LA(avenrun[1]),LA(avenrun[2]),run?run:1,tot,current?current->pid:1);
+}
 static void g_filesystems(char *o,int n){ ksnprintf(o,n,"nodev\tproc\nnodev\ttmpfs\nnodev\tdevtmpfs\n"); }
 
 #define DEF(name) static int rd_##name(struct file *f, void *b, size_t n){ return pf_text(f,b,n,g_##name); }
@@ -51,20 +59,45 @@ DEF(netdev) DEF(netroute) DEF(nexnet) DEF(pci) OPS(netdev) OPS(netroute) OPS(nex
 OPS(cmdline) OPS(acpi_battery) OPS(acpi_ac) OPS(acpi_thermal) OPS(acpi_devices) OPS(meminfo) OPS(uptime) OPS(version) OPS(cpuinfo) OPS(mounts) OPS(stat) OPS(loadavg) OPS(filesystems)
 
 static struct task *pid_task(struct inode *n){ return task_find((int)n->priv); }
-static int rd_pstat(struct file *f, void *b, size_t n){
-    static char buf[512]; struct task *t=pid_task(f->ino); if(!t) return 0;
-    char st = t->state==T_RUN?'R' : t->state==T_SLEEP?'S' : 'Z';
-    ksnprintf(buf,sizeof buf,"%d (%s) %c %d %d %d 0 -1 0 0 0 0 0 %u 0 0 0 20 0 1 0 %u %u 0\n",t->pid,t->name,st,t->ppid,t->pgid,t->sid,t->cpu_ticks,t->start_tick,(uint32_t)0x1000000);
+static int pbuf_read(struct file *f, void *b, size_t n, const char *buf){
     uint32_t len=strlen(buf); if (f->pos>=len) return 0; if (n>len-f->pos) n=len-f->pos;
     memcpy(b,buf+f->pos,n); f->pos+=n; return (int)n;
 }
+static char pstate(struct task *t){ return t->state==T_RUN?'R' : t->state==T_ZOMBIE?'Z' : 'S'; }
+static int is_kthread(struct task *t){ return t->pd==kernel_pd; }
+static int rd_pstat(struct file *f, void *b, size_t n){
+    static char buf[640]; struct task *t=pid_task(f->ino); if(!t) return 0;
+    uint32_t pages=0; vmm_user_pages(t->pd,&pages);
+    /* the 52 fields of proc(5); the ones we do not track are 0 (htop needs the whole line) */
+    ksnprintf(buf,sizeof buf,"%d (%s) %c %d %d %d %d %d %u 0 0 0 0 %u 0 0 0 20 0 %d 0 %u %u %u 4294967295 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
+        t->pid,t->name,pstate(t),t->ppid,t->pgid,t->sid,t->ctty?(0x8800+(t->ctty>=101?t->ctty-100:t->ctty)):0,-1,
+        is_kthread(t)?0x00200000u:0x00400000u,t->cpu_ticks,t->g->nthr,t->start_tick,pages*4096,pages);
+    return pbuf_read(f,b,n,buf);
+}
+static int rd_pstatm(struct file *f, void *b, size_t n){
+    static char buf[96]; struct task *t=pid_task(f->ino); if(!t) return 0;
+    uint32_t pages=0; vmm_user_pages(t->pd,&pages);
+    ksnprintf(buf,sizeof buf,"%u %u 0 %u 0 %u 0\n",pages,pages,pages/2,pages/2);
+    return pbuf_read(f,b,n,buf);
+}
+static int rd_pstatus(struct file *f, void *b, size_t n){
+    static char buf[800]; struct task *t=pid_task(f->ino); if(!t) return 0;
+    uint32_t pages=0; vmm_user_pages(t->pd,&pages); struct grp *g=t->g;
+    const char *sn=t->state==T_RUN?"R (running)":t->state==T_ZOMBIE?"Z (zombie)":"S (sleeping)";
+    ksnprintf(buf,sizeof buf,"Name:\t%s\nState:\t%s\nTgid:\t%d\nPid:\t%d\nPPid:\t%d\nTracerPid:\t0\nUid:\t%u\t%u\t%u\t%u\nGid:\t%u\t%u\t%u\t%u\nFDSize:\t64\nGroups:\t\nVmPeak:\t%u kB\nVmSize:\t%u kB\nVmRSS:\t%u kB\nThreads:\t%d\nSigQ:\t0/0\nSigPnd:\t%08x\nSigBlk:\t%08x\nCpus_allowed_list:\t0\nvoluntary_ctxt_switches:\t0\nnonvoluntary_ctxt_switches:\t0\n",
+        t->name,sn,t->tgid,t->pid,t->ppid,g->uid,g->euid,g->suid,g->euid,g->gid,g->egid,g->sgid,g->egid,pages*4,pages*4,pages*4,g->nthr,t->sigpend,t->sigmask);
+    return pbuf_read(f,b,n,buf);
+}
 static int rd_pcmd(struct file *f, void *b, size_t n){
     struct task *t=pid_task(f->ino); if(!t) return 0;
+    if (is_kthread(t) && f->ino->name[0]=='c' && f->ino->name[1]=='m') return 0;          /* kernel threads have an empty cmdline */
     uint32_t len=strlen(t->name)+1; if (f->pos>=len) return 0; if (n>len-f->pos) n=len-f->pos;
     memcpy(b,t->name+f->pos,n); f->pos+=n; return (int)n;
 }
 static const struct fops ops_pstat={rd_pstat,NULL,NULL,NULL,NULL};
 static const struct fops ops_pcmd={rd_pcmd,NULL,NULL,NULL,NULL};
+static const struct fops ops_pstatm={rd_pstatm,NULL,NULL,NULL,NULL};
+static const struct fops ops_pstatus={rd_pstatus,NULL,NULL,NULL,NULL};
 
 static void kill_children(struct inode *d){
     while (d->child){ struct inode *c=d->child; d->child=c->next; if (c->type==T_DIR) kill_children(c); if (c->nopen>0) c->unlinked=1; else kfree(c); }
@@ -80,6 +113,10 @@ static void drop_entry(struct inode *dir, struct inode *n){
     if (n->type==T_DIR) kill_children(n);
     if (n->nopen>0) n->unlinked=1; else kfree(n);
 }
+static void pid_files(struct inode *d, int pid){
+    mk(d,"stat",T_REG,&ops_pstat,(void*)pid); mk(d,"statm",T_REG,&ops_pstatm,(void*)pid); mk(d,"status",T_REG,&ops_pstatus,(void*)pid);
+    mk(d,"cmdline",T_REG,&ops_pcmd,(void*)pid); mk(d,"comm",T_REG,&ops_pcmd,(void*)pid);
+}
 void proc_refresh(void){
     if (!proc_root) return;
     /* remove dirs for dead pids, create for new */
@@ -88,12 +125,25 @@ void proc_refresh(void){
         if (c->type==T_DIR && c->name[0]>='0' && c->name[0]<='9' && !task_find((int)c->priv)) drop_entry(proc_root,c);
     }
     for (int i=1;i<NTASK;i++){
-        struct task *t=tasks[i]; if(!t || t->state==T_UNUSED) continue;
+        struct task *t=tasks[i]; if(!t || t->state==T_UNUSED || t->pid!=t->tgid) continue;      /* threads are listed under <pid>/task/ only */
         char nm[16]; ksnprintf(nm,sizeof nm,"%d",t->pid);
-        int have=0; for (struct inode *c=proc_root->child;c;c=c->next) if (!strcmp(c->name,nm)){ have=1; c->uid=t->g->euid; c->gid=t->g->egid; break; }
-        if (!have){
-            struct inode *d=mk(proc_root,nm,T_DIR,NULL,(void*)t->pid); if (d){ d->uid=t->g->euid; d->gid=t->g->egid; }
-            mk(d,"stat",T_REG,&ops_pstat,(void*)t->pid); mk(d,"cmdline",T_REG,&ops_pcmd,(void*)t->pid); mk(d,"comm",T_REG,&ops_pcmd,(void*)t->pid);
+        struct inode *d=NULL; for (struct inode *c=proc_root->child;c;c=c->next) if (!strcmp(c->name,nm)){ d=c; c->uid=t->g->euid; c->gid=t->g->egid; break; }
+        if (!d){
+            d=mk(proc_root,nm,T_DIR,NULL,(void*)t->pid); if (!d) continue; d->uid=t->g->euid; d->gid=t->g->egid;
+            pid_files(d,t->pid); mk(d,"task",T_DIR,NULL,NULL);
+        }
+    }
+    /* threads: <pid>/task/<tid>/ ; drop entries of threads that are gone */
+    for (struct inode *d=proc_root->child; d; d=d->next){
+        if (d->type!=T_DIR || d->name[0]<'0' || d->name[0]>'9') continue;
+        struct inode *td=NULL; for (struct inode *c=d->child;c;c=c->next) if (!strcmp(c->name,"task")) td=c;
+        if (!td) continue;
+        for (struct inode *c=td->child, *nx; c; c=nx){ nx=c->next; if (!task_find((int)c->priv)) drop_entry(td,c); }
+        for (int i=1;i<NTASK;i++){
+            struct task *t=tasks[i]; if (!t || t->state==T_UNUSED || t->tgid!=(int)d->priv) continue;
+            char nm[16]; ksnprintf(nm,sizeof nm,"%d",t->pid); int have=0;
+            for (struct inode *c=td->child;c;c=c->next) if (!strcmp(c->name,nm)){ have=1; c->uid=t->g->euid; c->gid=t->g->egid; break; }
+            if (!have){ struct inode *e=mk(td,nm,T_DIR,NULL,(void*)t->pid); if (e){ e->uid=t->g->euid; e->gid=t->g->egid; pid_files(e,t->pid); } }
         }
     }
     /* /proc/self */

@@ -44,3 +44,6 @@ https://github.com/Duncaen/OpenDoas (OpenBSD `doas` port). Built static against 
 
 ## nginx 1.28.0 — third_party/nginx
 https://github.com/nginx/nginx (tag release-1.28.0), static i386 musl build: epoll + poll, no PCRE/zlib/SSL (rebuilt from source from the PR author's recipe; configure flags are in `tools/build_third_party.sh`). BSD-2-Clause, see `third_party/nginx/LICENSE`.
+
+## htop 3.5.3 — third_party/htop
+https://github.com/htop-dev/htop (tag 3.5.3), static i386 musl build with ncurses 6.4 (wide characters, built from the Ubuntu `ncurses_6.4+20240113` source; terminfo entries for linux, vt100, xterm, xterm-256color and ansi are compiled in). htop: GPL-2.0-or-later (`third_party/htop/LICENSE`); ncurses: X11/MIT-style licence.

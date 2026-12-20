@@ -100,6 +100,8 @@ uint32_t pmm_alloc_user(void);
 void phys_read(uint32_t pa, void *dst, uint32_t n);
 void phys_write(uint32_t pa, const void *src, uint32_t n);
 void *vmm_ioremap_dyn(uint32_t phys, uint32_t len);
+void vmm_user_pages(uint32_t *pd, uint32_t *pages);
+extern uint32_t avenrun[3]; void loadavg_tick(void); extern uint32_t ctxt_switches;
 extern uint32_t vmm_id_top;
 void acpi_init(void); void acpi_poweroff(void); void acpi_reboot(void); void acpi_tick(void);
 uint32_t pmm_free_count(void);

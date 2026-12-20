@@ -178,6 +178,10 @@ config PKG_DOAS
 	bool "doas (OpenBSD sudo replacement, opendoas 6.8.2)"
 	default y
 
+config PKG_HTOP
+	bool "htop 3.5.3 (interactive process viewer)"
+	default y
+
 config PKG_NANO
 	bool "nano 7.2"
 	default y

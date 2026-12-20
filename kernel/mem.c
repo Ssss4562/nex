@@ -172,6 +172,17 @@ static void vio_map(uint32_t phys, uint32_t nslots, uint32_t fl){
     iomap[niomap].phys=base; iomap[niomap].virt=v; iomap[niomap].n=nslots; niomap++; vio_next+=nslots;
 }
 /* physical device address -> kernel virtual address (valid in every address space); falls back to the physical address when not registered */
+/* pages mapped in the user part of an address space (shared device mappings such as the framebuffer are not counted) */
+void vmm_user_pages(uint32_t *pd, uint32_t *pages){
+    uint32_t n=0;
+    if (pd && pd!=kernel_pd)
+        for (uint32_t i=(USER_BASE>>22); i<(USER_TOP>>22); i++){
+            uint32_t e=pd[i]; if (!(e&1) || (e&0x80)) continue;
+            uint32_t *pt=(uint32_t*)(e&~0xFFFu);
+            for (int k=0;k<1024;k++) if ((pt[k]&1) && (pt[k]&PTE_U) && !(pt[k]&PTE_NOFREE)) n++;
+        }
+    *pages=n;
+}
 uint32_t vmm_id_top;                                    /* end of the identity-mapped RAM */
 /* Map an arbitrary physical range (e.g. an AML OperationRegion) uncached into the kernel-only window. The new page-directory
    entries are also copied into every existing address space, because they were cloned from kernel_pd at creation time.      */

@@ -111,6 +111,9 @@ $(eval $(call PKG_ADD,third_party/doas/doas,usr/bin/doas))
 else
 PKG_RM+=build/rootfs/etc/doas.conf
 endif
+ifeq ($(CONFIG_PKG_HTOP),y)
+$(eval $(call PKG_ADD,third_party/htop/htop,usr/bin/htop))
+endif
 ifeq ($(CONFIG_PKG_NANO),y)
 $(eval $(call PKG_ADD,third_party/nano/nano,usr/bin/nano))
 else

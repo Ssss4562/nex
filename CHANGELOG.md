@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added (htop and a real /proc)
+- **htop 3.5.3** (`PKG_HTOP`). For it `/proc` now has the full 52-field `/proc/<pid>/stat`, `statm`, `status` (Uid/Gid, VmSize/VmRSS, Threads), per-thread `/proc/<pid>/task/<tid>/`, real per-process memory (`vmm_user_pages`), CPU times in `/proc/stat` (busy vs idle ticks, context switches, boot time, process counts) and a real load average (`/proc/loadavg`, 1/5/15 min)
+
 ### Changed (network on real hardware, ThinkPad T470s / Intel I219)
 - e1000 driver: ICH/PCH MACs (82566..I219) are initialised like Linux does: software flag for the PHY shared with the management engine, `LAN_INIT_DONE` wait, `TXDCTL/TARC/RFCTL` bits; the driver waits up to 3 s for link and logs link up/down with speed and, if there is no link, a register dump (`dmesg | grep net`). DHCP no longer gives up after 9 s: it keeps asking every 10 s while the static fallback address is in use. (QEMU e1000/e1000e verified; the PCH path could not be tested without the hardware)
 

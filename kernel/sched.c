@@ -1,6 +1,13 @@
 #include "kernel.h"
 
 struct task *tasks[NTASK];
+uint32_t avenrun[3]; uint32_t ctxt_switches;                          /* load average (11-bit fixed point) and context switch count */
+void loadavg_tick(void){
+    static const uint32_t ex[3]={1884,2014,2037};                       /* e^(-5s/1min), /5min, /15min */
+    uint32_t n=0; for (int i=1;i<NTASK;i++){ struct task *t=tasks[i]; if (t && t->state==T_RUN) n++; }
+    n<<=11;
+    for (int k=0;k<3;k++) avenrun[k]=(avenrun[k]*ex[k]+n*(2048-ex[k]))>>11;
+}
 struct task *current;
 int poll_chan;
 static int next_pid=1;
@@ -45,6 +52,7 @@ void schedule(void){
         if (next->kstack) tss_set_stack((uint32_t)next->kstack+KSTACK);
         gdt_set_tls(next->tls_base);
         load_cr3((uint32_t)next->pd);
+        ctxt_switches++;
         switch_to(&prev->esp,next->esp);
     }
     irq_restore(fl);
