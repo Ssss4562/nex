@@ -20,11 +20,27 @@ for b in /usr/bin/Xfbdev /usr/bin/jwm /bin/nxdesk /bin/nxpanel; do
     [ -x "$b" ] || { echo "nexdesk: $b missing"; exit 1; }
 done
 
-# a second run joins the session that is already up
+# a second run joins the session that is already up - but only if an X server really is running (a crashed one leaves its socket behind)
 if [ -S /tmp/.X11-unix/X0 ]; then
-    echo "nexdesk: X is already running on :0"
-    exec /bin/nxpanel
+    if pidof Xfbdev >/dev/null 2>&1; then
+        echo "nexdesk: X is already running on :0"
+        exec /bin/nxpanel
+    fi
+    echo "nexdesk: removing the stale X socket of a crashed server"
+    rm -f /tmp/.X0-lock /tmp/.X11-unix/X0
 fi
+
+# what to send along with a bug report when the server does not come up
+xdiag() {
+    {
+        echo "== uname"; uname -a
+        echo "== memory"; head -n 4 /proc/meminfo
+        echo "== video"; dmesg | grep -E '\[fb|\[gpu|\[pci\].*(VGA|0300)' | head -n 6
+        echo "== kernel faults"; dmesg | grep -E '\[fault\]|Page fault' | tail -n 3
+        echo "== Xfbdev.log"; cat /tmp/Xfbdev.log 2>/dev/null
+    } > /tmp/xdiag.txt 2>&1
+    echo "nexdesk: diagnostics saved to /tmp/xdiag.txt (cat /tmp/xdiag.txt)"
+}
 
 mkdir -p /tmp/.X11-unix
 chmod 1777 /tmp/.X11-unix
@@ -47,12 +63,16 @@ while [ ! -S /tmp/.X11-unix/X0 ] && [ $i -lt 40 ]; do
     if ! kill -0 $XPID 2>/dev/null; then
         echo "nexdesk: X server died:"
         cat /tmp/Xfbdev.log
+        rm -f /tmp/.X0-lock /tmp/.X11-unix/X0
+        xdiag
         exit 1
     fi
 done
 [ -S /tmp/.X11-unix/X0 ] || {
     echo "nexdesk: X server did not come up in 40 s"
     kill $XPID 2>/dev/null
+    rm -f /tmp/.X0-lock /tmp/.X11-unix/X0
+    xdiag
     exit 1
 }
 

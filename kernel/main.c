@@ -111,6 +111,8 @@ void kmain(uint32_t magic, struct mbi *mbi){
             p->bar[0]=pci_read(p->bus,p->dev,p->fn,0x10); break; } }
     }
     pmm_init(fulltop);
+    { uint32_t freemb=(uint32_t)(pmm_free_count()/256);
+      if (freemb<56) klogf("[mem] WARNING: only %u MB of RAM are left for programs after the kernel and the initrd; the X11 desktop needs about 64 MB (give the machine 256 MB or more)\n",freemb); }
     if (have_map){ uint32_t q=mbi->mmap_addr, qe=q+mbi->mmap_len; while (q<qe){ struct mmap_ent *x=(struct mmap_ent*)q; q+=x->size+4; if ((x->type==3||x->type==4) && !x->base_hi && !x->len_hi) acpi_add_range(x->base_lo,x->len_lo); } }
     if (have_map){      /* holes between usable regions (firmware, ACPI, MMIO) must never be handed out */
         uint32_t cur=0x100000, p=mbi->mmap_addr, e=p+mbi->mmap_len;

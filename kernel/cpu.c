@@ -91,6 +91,9 @@ void isr_handler(struct regs *r){
         if ((r->cs&3)==3 && current && current->pid>0){
             kprintf("\x1b[1;31m[%s] pid %d: %s at eip=%p addr=%p -- killed\x1b[0m\n",
                     current->name, current->pid, r->int_no<20?exc_names[r->int_no]:"exception", r->eip, cr2);
+            kprintf("    memory: %u MB free, mmap_top=%08x brk=%08x esp=%08x%s\n",(uint32_t)(pmm_free_count()/256),current->g->mmap_top,current->g->brk,r->useresp,
+                    (r->int_no==14 && vmm_phys(current->pd,cr2)==0)?"  (the page at the fault address is not mapped)":"");
+            klogf("[fault] %s pid %d eip=%08x addr=%08x err=%x mmap_top=%08x brk=%08x free=%uMB fb=%08x pitch=%u h=%u\n",current->name,current->pid,r->eip,cr2,r->err,current->g->mmap_top,current->g->brk,(uint32_t)(pmm_free_count()/256),fbi.phys,fbi.pitch,fbi.height);
             do_exit_sig(11);
         }
         { static char why[80];

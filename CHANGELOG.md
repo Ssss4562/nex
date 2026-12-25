@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed (X11 / virtual machines)
+- `nexdesk` no longer says "X is already running" because of a socket left behind by a crashed server (it checks for a live `Xfbdev`), removes stale sockets, and writes `/tmp/xdiag.txt` (memory, video, kernel faults, server log) when the server dies
+- a user program killed by a page fault now reports free memory, `mmap_top`, `brk` and whether the page is mapped, and the kernel log gets a `[fault]` line (including framebuffer address/pitch/height)
+- boot warns when less than 56 MB of RAM remain for programs
+- GRUB tries 1920x1080 .. 800x600 first and `auto` last (a leading `auto` gave 640x480 in VirtualBox/VMware)
+
 ### Added (htop and a real /proc)
 - **htop 3.5.3** (`PKG_HTOP`). For it `/proc` now has the full 52-field `/proc/<pid>/stat`, `statm`, `status` (Uid/Gid, VmSize/VmRSS, Threads), per-thread `/proc/<pid>/task/<tid>/`, real per-process memory (`vmm_user_pages`), CPU times in `/proc/stat` (busy vs idle ticks, context switches, boot time, process counts) and a real load average (`/proc/loadavg`, 1/5/15 min)
 
